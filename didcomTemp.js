@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.15.0';
+  var VERSION = '0.16.0';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -330,6 +330,38 @@ geotab.addin.didcomTemp = function () {
     });
     return out.sort(function (x, y) { return x.s - y.s; });
   }
+  // 基準到達後の逸脱：エンジンONの区間ごとに、温度が一度基準の範囲内に入った（冷え切った）後、エンジンOFFまでの間に範囲外へ出た時間。
+  // 立ち上がりの冷却中（まだ範囲に入っていない時間）は含めない。最短継続（設定）未満は除く。古い順
+  function reachExcursions(devIds) {
+    var out = [], minMs = (settings.minExcursionMin || 0) * 60000;
+    devIds.forEach(function (devId) {
+      var eng = engineOnIntervals(devId); if (!eng) return;
+      var s = data.series[devId] || {};
+      data.diagnostics.forEach(function (dg) {
+        var arr = s[dg.id] || []; if (!arr.length) return;
+        eng.forEach(function (g) {
+          var g0 = Math.max(+g.start, +data.from), g1 = Math.min(+g.end, +data.to);
+          var pts = arr.filter(function (p) { return +p.t >= g0 && +p.t <= g1; });
+          var i = 0; while (i < pts.length && isOut(pts[i].v)) i++;
+          if (i >= pts.length) return;                       // エンジンON中に一度も範囲に入らなかった
+          var reach = +pts[i].t, cur = null;
+          var close = function (endT, byOff) {
+            cur.end = endT; cur.dur = endT - cur.start; cur.byOff = byOff;
+            if (cur.dur >= Math.max(minMs, 60000)) out.push(cur);
+            cur = null;
+          };
+          for (; i < pts.length; i++) {
+            var p = pts[i], o = isOut(p.v);
+            if (o && !cur) cur = { devId: devId, diag: dg, engStart: g.start, engEnd: g.end, engOngoing: !!g.ongoing, reach: reach, start: +p.t, peak: p.v };
+            else if (o && cur) { var mid = (settings.min + settings.max) / 2; if (Math.abs(p.v - mid) > Math.abs(cur.peak - mid)) cur.peak = p.v; }
+            else if (!o && cur) close(+p.t, false);
+          }
+          if (cur) { cur.ongoing = !!g.ongoing; close(g.ongoing ? +pts[pts.length - 1].t : g1, !g.ongoing); }   // エンジンOFFまで戻らなかった
+        });
+      });
+    });
+    return out.sort(function (a, b) { return a.start - b.start; });
+  }
   // 逸脱中のエンジンの状態 { k: on/part/off/none, t: 表示, onMs }
   function evEngine(e) {
     var eng = engineOnIntervals(e.devId);
@@ -449,7 +481,21 @@ geotab.addin.didcomTemp = function () {
   }
   function renderEvents() {
     var names = vehicleNames(), events = data.events || [];
-    $('dt-ev-all').classList.toggle('on', evView === 'all'); $('dt-ev-on').classList.toggle('on', evView === 'on');
+    $('dt-ev-all').classList.toggle('on', evView === 'all'); $('dt-ev-on').classList.toggle('on', evView === 'on'); $('dt-ev-reach').classList.toggle('on', evView === 'reach');
+    if (evView === 'reach') {
+      var rl = reachExcursions(data.vehicles.filter(inGroup).map(function (v) { return v.id; })), rt = rl.reduce(function (a, x) { return a + x.dur; }, 0);
+      var noEng = !data.vehicles.filter(inGroup).some(function (v) { return engineOnIntervals(v.id); });
+      $('dt-events-head').innerHTML = '<tr><th>車両</th><th>センサー</th><th>エンジンON</th><th title="エンジンONの後、温度が初めて基準の範囲内に入った時刻">基準到達</th><th>逸脱開始</th><th>逸脱終了</th><th>継続時間</th><th>最高/最低</th></tr>';
+      $('dt-ev-sum').innerHTML = rl.length ? '<b>' + rl.length + '件</b>　合計 <b class="ng">' + fmtDur(rt) + '</b>' : '';
+      $('dt-events').innerHTML = rl.map(function (x) {
+        return '<tr><td>' + esc(names[x.devId]) + '</td><td>' + esc(sensorLabel(x.diag.name)) + '</td>' +
+          '<td class="dt-muted">' + (isFinite(x.engStart) ? fmtT(new Date(x.engStart)) : '期間前') + '〜' + (x.engOngoing ? 'ON中' : fmtT(new Date(x.engEnd))) + '</td>' +
+          '<td>' + fmtT(new Date(x.reach)) + '</td><td><b>' + fmtT(new Date(x.start)) + '</b></td>' +
+          '<td>' + (x.ongoing ? '<span class="dt-ongoing">継続中</span>' : fmtT(new Date(x.end)) + (x.byOff ? ' <span class="dt-muted">（エンジンOFF）</span>' : '')) + '</td>' +
+          '<td><b class="dt-on-dur">' + fmtDur(x.dur) + '</b></td><td>' + fmtV(x.peak) + '</td></tr>';
+      }).join('') || '<tr><td colspan="8" class="dt-muted">' + (noEng ? 'エンジンの記録がないため判定できません' : '期間内に、基準到達後の逸脱はありません') + '</td></tr>';
+      return;
+    }
     if (evView === 'on') {
       var list = onExcursions(events), tot = list.reduce(function (a, x) { return a + x.dur; }, 0);
       $('dt-events-head').innerHTML = '<tr><th>車両</th><th>センサー</th><th>開始（エンジンON中）</th><th>終了</th><th>継続時間</th><th>最高/最低</th><th>元の逸脱</th><th>ドア開</th></tr>';
@@ -1324,6 +1370,15 @@ geotab.addin.didcomTemp = function () {
       a.download = name + '_' + jstYmd(Date.now()) + '.csv'; a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     };
+    if (evView === 'reach') {   // 「基準到達後の逸脱」を表示中はその一覧を出力
+      var rc = [['車両', 'センサー', 'エンジンON', 'エンジンOFF', '基準到達', '逸脱開始', '逸脱終了', '継続時間(分)', '最高/最低(℃)', '下限(℃)', '上限(℃)', '備考'].map(q).join(',')];
+      reachExcursions(data.vehicles.filter(inGroup).map(function (v) { return v.id; })).forEach(function (x) {
+        rc.push([names[x.devId], sensorLabel(x.diag.name), isFinite(x.engStart) ? fmtFull(new Date(x.engStart)) : '期間前', x.engOngoing ? 'ON中' : fmtFull(new Date(x.engEnd)),
+          fmtFull(new Date(x.reach)), fmtFull(new Date(x.start)), x.ongoing ? '継続中' : fmtFull(new Date(x.end)), Math.round(x.dur / 60000), x.peak,
+          settings.min, settings.max, x.byOff ? 'エンジンOFFまで範囲外' : ''].map(q).join(','));
+      });
+      return dl(rc, '基準到達後の温度逸脱');
+    }
     if (evView === 'on') {   // 「エンジンON中の逸脱」を表示中はその一覧を出力
       var on = [['車両', 'センサー', '開始（エンジンON中）', '終了', '継続時間(分)', '最高/最低(℃)', '下限(℃)', '上限(℃)', '元の逸脱 開始', '元の逸脱 終了', '元の逸脱 継続時間(分)', 'ドア開'].map(q).join(',')];
       onExcursions(data.events).forEach(function (x) {
@@ -1565,7 +1620,10 @@ geotab.addin.didcomTemp = function () {
     var g = cv.getContext('2d'); g.scale(S, S); g.fillStyle = '#fff'; g.fillRect(0, 0, BW, BH);
     function text(s, x, yy, size, color, weight, align) { g.font = (weight || 400) + ' ' + size + 'px ' + FONT; g.fillStyle = color || '#1f2937'; g.textAlign = align || 'left'; g.fillText(s, x, yy); }
     var y = PAD;
-    text(title, PAD, y + 18, 18, '#111827', 700); text(sub, BW - PAD, y + 18, 12, '#6b7280', 400, 'right');
+    text(title, PAD, y + 18, 18, '#111827', 700);
+    var tw = g.measureText(title).width; g.font = '400 12px ' + FONT;
+    if (PAD + tw + 30 + g.measureText(sub).width > BW - PAD) { text(sub, PAD, y + 40, 12, '#6b7280'); y += 22; }   // 長い説明は2行目に
+    else text(sub, BW - PAD, y + 18, 12, '#6b7280', 400, 'right');
     y += 28; g.fillStyle = '#0b5cad'; g.fillRect(PAD, y, BW - PAD * 2, 2); y += 10;
     var rh = Math.min(26, Math.floor((BH - y - PAD - 30) / (rows.length + 1)));
     g.fillStyle = '#f3f4f6'; g.fillRect(PAD, y, BW - PAD * 2, rh);
@@ -1643,6 +1701,25 @@ geotab.addin.didcomTemp = function () {
           for (var oi = 0, opg = 1, onp = Math.ceil(orows.length / 22); oi < orows.length; oi += 22, opg++) {
             pages.push(tablePage('エンジンON中の温度逸脱　' + data.rangeLabel + (onp > 1 ? '（' + opg + '/' + onp + '）' : ''),
               v.name + '　' + ons.length + '件　合計 ' + (onTot ? fmtDur(onTot) : 'なし') + '　※エンジンが動いていたのに温度が基準を外れた時間（冷凍機の異常の可能性）', ocols, orows.slice(oi, oi + 22), foot()));
+          }
+        }
+        // 基準到達後の逸脱（エンジンONで一度基準内に冷えた後、エンジンOFFまでに範囲外へ出た日時）
+        if (eng) {
+          var rx = reachExcursions([v.id]), rxTot = rx.reduce(function (a, x) { return a + x.dur; }, 0);
+          var rcols = [['No.', 0], ['センサー', 40], ['エンジンON〜OFF', 120], ['基準到達', 360], ['逸脱開始', 480], ['逸脱終了', 640], ['継続時間', 830], ['最高/最低', 940]];
+          var rrows = rx.map(function (x, i) {
+            return { cells: [i + 1, sensorLabel(x.diag.name),
+              { t: (isFinite(x.engStart) ? fmtT(new Date(x.engStart)) : '期間前') + '〜' + (x.engOngoing ? 'ON中' : fmtT(new Date(x.engEnd))), color: '#6b7280' },
+              fmtT(new Date(x.reach)), { t: fmtFull(new Date(x.start)), bold: true },
+              x.ongoing ? '継続中' : fmtFull(new Date(x.end)) + (x.byOff ? '（OFF）' : ''),
+              { t: fmtDur(x.dur), color: '#b91c1c', bold: true }, { t: fmtV(x.peak), color: '#dc2626' }] };
+          });
+          if (rrows.length) rrows.push({ bold: true, bg: '#fef2f2', cells: ['', '合計', rx.length + '件', '', '', '', { t: fmtDur(rxTot), color: '#b91c1c', bold: true }] });
+          else rrows = [{ cells: ['', 'この月に基準到達後の逸脱はありません'] }];
+          for (var ri = 0, rpg = 1, rnp = Math.ceil(rrows.length / 22); ri < rrows.length; ri += 22, rpg++) {
+            pages.push(tablePage('基準到達後の温度逸脱　' + data.rangeLabel + (rnp > 1 ? '（' + rpg + '/' + rnp + '）' : ''),
+              v.name + '　' + rx.length + '件　合計 ' + (rxTot ? fmtDur(rxTot) : 'なし') + '　※エンジンONで一度基準内に冷えた後、エンジンOFFまでに基準を外れた時間（「（OFF）」はエンジンOFFまで戻らず）',
+              rcols, rrows.slice(ri, ri + 22), foot()));
           }
         }
         // 温度逸脱履歴（全件、1ページ22件）
@@ -1775,6 +1852,7 @@ geotab.addin.didcomTemp = function () {
     $('dt-csv').onclick = exportCsv;
     $('dt-ev-all').onclick = function () { evView = 'all'; if (data) renderEvents(); };
     $('dt-ev-on').onclick = function () { evView = 'on'; if (data) renderEvents(); };
+    $('dt-ev-reach').onclick = function () { evView = 'reach'; if (data) renderEvents(); };
     $('dt-vehicles').onclick = function (e) {
       var tr = e.target.closest('tr[data-id]'); if (!tr) return;
       selectedId = tr.dataset.id; render();
