@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.14.2';
+  var VERSION = '0.15.0';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -307,13 +307,34 @@ geotab.addin.didcomTemp = function () {
     if ((status === 'ng' || status === 'rise') && engineOffNow(v.id)) status = 'engoff';
     return { latest: latest, last: last, status: status };
   }
+  // エンジンONの区間（最初の記録がOFFなら、それより前はONだったとして区間を足す）
+  function engineOnIntervals(devId) {
+    var eng = engineIntervals(devId); if (!eng) return null;
+    var ign = data.ign[devId];
+    return ign && ign.length && ign[0].v === 0 ? [{ start: -Infinity, end: ign[0].t }].concat(eng) : eng;
+  }
+  // 逸脱のうちエンジンONの部分だけを取り出す（1分未満は除く）。古い順
+  function onExcursions(events) {
+    var out = [];
+    events.forEach(function (e) {
+      var eng = engineOnIntervals(e.devId); if (!eng) return;
+      var a = +e.start, b = +(e.end || e.lastT), arr = (data.series[e.devId] || {})[e.diag.id] || [];
+      eng.forEach(function (g) {
+        var s = Math.max(a, +g.start), t = Math.min(b, +g.end); if (t - s < 60000) return;
+        // その間の最高/最低（基準の中央から一番離れた値）。区間の両端の値も含める
+        var mid = (settings.min + settings.max) / 2, peak = null;
+        [valAt(arr, s), valAt(arr, t)].concat(arr.filter(function (p) { return +p.t >= s && +p.t <= t; }).map(function (p) { return p.v; }))
+          .forEach(function (v) { if (v != null && (peak == null || Math.abs(v - mid) > Math.abs(peak - mid))) peak = v; });
+        out.push({ ev: e, s: s, e: t, dur: t - s, peak: peak, ongoing: !e.end && t >= b && !!g.ongoing });
+      });
+    });
+    return out.sort(function (x, y) { return x.s - y.s; });
+  }
   // 逸脱中のエンジンの状態 { k: on/part/off/none, t: 表示, onMs }
   function evEngine(e) {
-    var eng = engineIntervals(e.devId);
+    var eng = engineOnIntervals(e.devId);
     if (!eng) return { k: 'none', t: '記録なし', onMs: null };
-    var a = +e.start, b = +(e.end || e.lastT), ign = data.ign[e.devId], on = clipMs(eng, a, b);
-    // 最初の記録がOFFなら、それより前はONだった（期間の最初にONの区間が記録に無いため）
-    if (ign && ign.length && ign[0].v === 0 && a < ign[0].t) on += Math.min(b, ign[0].t) - a;
+    var a = +e.start, b = +(e.end || e.lastT), on = clipMs(eng, a, b);
     if (on <= 0) return { k: 'off', t: 'エンジンOFF時', onMs: 0 };
     if (on >= b - a - 60000) return { k: 'on', t: 'エンジンON時', onMs: on };
     return { k: 'part', t: '一部ON（' + fmtDur(on) + '）', onMs: on };
@@ -415,17 +436,41 @@ geotab.addin.didcomTemp = function () {
         '<td>' + esc(r.v.name) + '</td><td>' + (temps || '-') + '</td><td title="' + fmtT(r.last) + '">' + (data.past ? fmtT(r.last) : ago(r.last)) + '</td></tr>';
     }).join('') || '<tr><td colspan="4" class="dt-muted">温度データのある車両がありません</td></tr>';
 
-    var names = {}; data.vehicles.forEach(function (v) { names[v.id] = v.name; });
+    renderEvents();
+    renderDetail();
+  }
+
+  // 逸脱履歴の表（「すべての逸脱」／「エンジンON中の逸脱」）
+  var evView = 'all';
+  function vehicleNames() { var n = {}; data.vehicles.forEach(function (v) { n[v.id] = v.name; }); return n; }
+  function doorCell(e) {
+    return !hasDoor() ? '<span class="dt-muted">未設定</span>' : !doorData(e.devId) ? '<span class="dt-muted" title="' + DOOR_NONE_NOTE + '">' + DOOR_NONE + '</span>'
+      : e.door ? '<span class="dt-door-tag">あり</span>' : '-';
+  }
+  function renderEvents() {
+    var names = vehicleNames(), events = data.events || [];
+    $('dt-ev-all').classList.toggle('on', evView === 'all'); $('dt-ev-on').classList.toggle('on', evView === 'on');
+    if (evView === 'on') {
+      var list = onExcursions(events), tot = list.reduce(function (a, x) { return a + x.dur; }, 0);
+      $('dt-events-head').innerHTML = '<tr><th>車両</th><th>センサー</th><th>開始（エンジンON中）</th><th>終了</th><th>継続時間</th><th>最高/最低</th><th>元の逸脱</th><th>ドア開</th></tr>';
+      $('dt-ev-sum').innerHTML = list.length ? '<b>' + list.length + '件</b>　合計 <b class="ng">' + fmtDur(tot) + '</b>' : '';
+      $('dt-events').innerHTML = list.map(function (x) {
+        var e = x.ev;
+        return '<tr><td>' + esc(names[e.devId]) + '</td><td>' + esc(sensorLabel(e.diag.name)) + '</td><td>' + fmtT(new Date(x.s)) + '</td>' +
+          '<td>' + (x.ongoing ? '<span class="dt-ongoing">継続中</span>' : fmtT(new Date(x.e))) + '</td><td><b class="dt-on-dur">' + fmtDur(x.dur) + '</b></td><td>' + (x.peak == null ? '-' : fmtV(x.peak)) + '</td>' +
+          '<td class="dt-muted">' + fmtT(e.start) + '〜' + (e.end ? fmtT(e.end) : '継続中') + '（' + fmtDur(e.duration) + '）</td><td>' + doorCell(e) + '</td></tr>';
+      }).join('') || '<tr><td colspan="8" class="dt-muted">期間内にエンジンON中の逸脱はありません' + (events.length ? '（逸脱はすべてエンジンOFF時、またはエンジンの記録なし）' : '') + '</td></tr>';
+      return;
+    }
+    $('dt-events-head').innerHTML = '<tr><th>車両</th><th>センサー</th><th>開始</th><th>終了</th><th>継続時間</th><th>最高/最低</th>' +
+      '<th title="逸脱中のエンジンの状態（エンジンOFF時の上昇は冷凍機が止まっているためで異常ではありません）">エンジン</th><th title="逸脱開始の15分前〜逸脱終了までにドア開があったか">ドア開</th></tr>';
+    $('dt-ev-sum').innerHTML = '';
     $('dt-events').innerHTML = events.map(function (e) {
       var es = evEngine(e);
       return '<tr' + (es.k === 'off' ? ' class="dt-ev-off"' : '') + '><td>' + esc(names[e.devId]) + '</td><td>' + esc(sensorLabel(e.diag.name)) + '</td><td>' + fmtT(e.start) + '</td>' +
         '<td>' + (e.end ? fmtT(e.end) : '<span class="dt-ongoing">継続中</span>') + '</td><td>' + fmtDur(e.duration) + '</td><td>' + fmtV(e.peak) + '</td>' +
-        '<td><span class="dt-eng-tag ' + es.k + '">' + es.t + '</span></td>' +
-        '<td>' + (!hasDoor() ? '<span class="dt-muted">未設定</span>' : !doorData(e.devId) ? '<span class="dt-muted" title="' + DOOR_NONE_NOTE + '">' + DOOR_NONE + '</span>'
-          : e.door ? '<span class="dt-door-tag">あり</span>' : '-') + '</td></tr>';
+        '<td><span class="dt-eng-tag ' + es.k + '">' + es.t + '</span></td><td>' + doorCell(e) + '</td></tr>';
     }).join('') || '<tr><td colspan="8" class="dt-muted">期間内の逸脱はありません</td></tr>';
-
-    renderDetail();
   }
 
   function renderDetail(forceW) {
@@ -1273,6 +1318,22 @@ geotab.addin.didcomTemp = function () {
     if (!data || !data.events) return;
     var names = {}; data.vehicles.forEach(function (v) { names[v.id] = v.name; });
     var q = function (s) { return '"' + String(s).replace(/"/g, '""') + '"'; };
+    var dl = function (lines, name) {
+      var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }); // BOM付き: Excelで文字化けしない
+      var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+      a.download = name + '_' + jstYmd(Date.now()) + '.csv'; a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    };
+    if (evView === 'on') {   // 「エンジンON中の逸脱」を表示中はその一覧を出力
+      var on = [['車両', 'センサー', '開始（エンジンON中）', '終了', '継続時間(分)', '最高/最低(℃)', '下限(℃)', '上限(℃)', '元の逸脱 開始', '元の逸脱 終了', '元の逸脱 継続時間(分)', 'ドア開'].map(q).join(',')];
+      onExcursions(data.events).forEach(function (x) {
+        var e = x.ev;
+        on.push([names[e.devId], sensorLabel(e.diag.name), fmtFull(new Date(x.s)), x.ongoing ? '継続中' : fmtFull(new Date(x.e)), Math.round(x.dur / 60000),
+          x.peak == null ? '' : Math.round(x.peak * 10) / 10, settings.min, settings.max, fmtFull(e.start), e.end ? fmtFull(e.end) : '継続中', Math.round(e.duration / 60000),
+          !hasDoor() ? '未設定' : !doorData(e.devId) ? DOOR_NONE : e.door ? 'あり' : 'なし'].map(q).join(','));
+      });
+      return dl(on, 'エンジンON中の温度逸脱');
+    }
     var lines = [['車両', 'センサー', '開始', '終了', '継続時間(分)', '最高/最低(℃)', '下限(℃)', '上限(℃)', 'エンジン', 'うちエンジンON(分)', 'ドア開'].map(q).join(',')];
     data.events.forEach(function (e) {
       var es = evEngine(e);
@@ -1280,10 +1341,7 @@ geotab.addin.didcomTemp = function () {
         es.t.replace(/（.*）/, ''), es.onMs == null ? '' : Math.round(es.onMs / 60000),
         !hasDoor() ? '未設定' : !doorData(e.devId) ? DOOR_NONE : e.door ? 'あり' : 'なし'].map(q).join(','));
     });
-    var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }); // BOM付き: Excelで文字化けしない
-    var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = '温度逸脱履歴_' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    dl(lines, '温度逸脱履歴');
   }
 
   // ---------- レポート出力（PNG / PDF） ----------
@@ -1486,7 +1544,7 @@ geotab.addin.didcomTemp = function () {
       data.diagnostics.forEach(function (dg) { (s[dg.id] || []).forEach(function (p) { if (+p.t >= d0 && +p.t < d1) vals.push(p.v); }); });
       var dayEv = evs.map(function (e) { return { s: Math.max(+e.start, d0), e: Math.min(+(e.end || e.lastT), d1), start: +e.start }; }).filter(function (x) { return x.e > x.s; });
       var exMs = dayEv.reduce(function (a, x) { return a + x.e - x.s; }, 0);
-      var exOn = eng ? dayEv.reduce(function (a, x) { return a + clipMs(eng, x.s, x.e); }, 0) : null;
+      var engOn = engineOnIntervals(v.id), exOn = eng ? dayEv.reduce(function (a, x) { return a + clipMs(engOn, x.s, x.e); }, 0) : null;
       var dep = null, ret = null;
       if (ctr) ctr.iv.forEach(function (iv) {
         if (!iv.ongoing && +iv.end >= d0 && +iv.end < d1 && dep == null) dep = +iv.end;
@@ -1569,6 +1627,24 @@ geotab.addin.didcomTemp = function () {
           eng ? fmtDur(rows.reduce(function (a, r) { return a + r.engMs; }, 0)) : '-',
           rows.some(function (r) { return r.doorN != null; }) ? rows.reduce(function (a, r) { return a + (r.doorN || 0); }, 0) + '回' : '-', '', ''] });
         pages.push(tablePage('日別一覧　' + data.rangeLabel, v.name + '　基準 ' + settings.min + '〜' + settings.max + '℃', cols, trs, foot()));
+        // エンジンON中の温度逸脱（逸脱のうちエンジンONの部分だけ。1ページ22件）
+        if (eng) {
+          var ons = onExcursions(evs), onTot = ons.reduce(function (a, x) { return a + x.dur; }, 0);
+          var ocols = [['No.', 0], ['センサー', 40], ['開始（エンジンON中）', 140], ['終了', 300], ['継続時間', 460], ['最高/最低', 570], ['元の逸脱（開始〜終了・継続時間）', 670], ['ドア開', 960]];
+          var orows = ons.map(function (x, i) {
+            var e = x.ev;
+            return { cells: [i + 1, sensorLabel(e.diag.name), fmtFull(new Date(x.s)), x.ongoing ? '継続中' : fmtFull(new Date(x.e)), { t: fmtDur(x.dur), color: '#b91c1c', bold: true },
+              { t: x.peak == null ? '-' : fmtV(x.peak), color: '#dc2626' },
+              { t: fmtT(e.start) + '〜' + (e.end ? fmtT(e.end) : '継続中') + '（' + fmtDur(e.duration) + '）', color: '#6b7280' },
+              !hasDoor() ? '未設定' : !doorData(e.devId) ? DOOR_NONE : e.door ? 'あり' : '-'] };
+          });
+          if (orows.length) orows.push({ bold: true, bg: '#fef2f2', cells: ['', '合計', ons.length + '件', '', { t: fmtDur(onTot), color: '#b91c1c', bold: true }] });
+          else orows = [{ cells: ['', 'この月にエンジンON中の逸脱はありません'] }];
+          for (var oi = 0, opg = 1, onp = Math.ceil(orows.length / 22); oi < orows.length; oi += 22, opg++) {
+            pages.push(tablePage('エンジンON中の温度逸脱　' + data.rangeLabel + (onp > 1 ? '（' + opg + '/' + onp + '）' : ''),
+              v.name + '　' + ons.length + '件　合計 ' + (onTot ? fmtDur(onTot) : 'なし') + '　※エンジンが動いていたのに温度が基準を外れた時間（冷凍機の異常の可能性）', ocols, orows.slice(oi, oi + 22), foot()));
+          }
+        }
         // 温度逸脱履歴（全件、1ページ22件）
         var ecols = [['No.', 0], ['センサー', 40], ['開始', 140], ['終了', 300], ['継続時間', 460], ['最高/最低', 580], ['エンジン', 690], ['ON中の時間', 790], ['ドア開', 920]];
         var erows = evs.map(function (e, i) {
@@ -1697,6 +1773,8 @@ geotab.addin.didcomTemp = function () {
     $('dt-auto').onchange = schedule;
     $('dt-filter').oninput = function () { if (data) render(); };
     $('dt-csv').onclick = exportCsv;
+    $('dt-ev-all').onclick = function () { evView = 'all'; if (data) renderEvents(); };
+    $('dt-ev-on').onclick = function () { evView = 'on'; if (data) renderEvents(); };
     $('dt-vehicles').onclick = function (e) {
       var tr = e.target.closest('tr[data-id]'); if (!tr) return;
       selectedId = tr.dataset.id; render();

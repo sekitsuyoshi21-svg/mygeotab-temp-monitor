@@ -179,6 +179,12 @@
 #didcomTemp i.dt-door-swatch-none { background: #fff !important; border: 1px dashed #ca8a04 !important; }
 #didcomTemp .dt-legend i.dt-eng-swatch { height: 8px; border-radius: 2px; }
 #didcomTemp .dt-legend i.dt-door-swatch { height: 10px; border: 1px solid rgba(202,138,4,.6); }
+#didcomTemp .dt-seg { display: inline-flex; border: 1.5px solid #0b5cad; border-radius: 6px; overflow: hidden; margin-left: 12px; }
+#didcomTemp .dt-seg button { font: inherit; font-size: 13px; font-weight: 700; padding: 5px 12px; border: 0; background: #fff; color: #0b5cad; cursor: pointer; }
+#didcomTemp .dt-seg button + button { border-left: 1.5px solid #0b5cad; }
+#didcomTemp .dt-seg button.on { background: #0b5cad; color: #fff; }
+#didcomTemp .dt-ev-sum { margin-left: 12px; margin-right: auto; font-size: 13px; color: #374151; }
+#didcomTemp .dt-ev-sum .ng, #didcomTemp .dt-on-dur { color: #b91c1c; }
 #didcomTemp .dt-eng-tag { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 10px; white-space: nowrap; }
 #didcomTemp .dt-eng-tag.on { background: #fee2e2; color: #b91c1c; font-weight: 700; }
 #didcomTemp .dt-eng-tag.part { background: #ffedd5; color: #c2410c; font-weight: 700; }

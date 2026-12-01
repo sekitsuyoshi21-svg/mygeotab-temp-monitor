@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>温度モニター</title>
-  <link rel="stylesheet" href="didcomTemp.css?v=0.14.2">
+  <link rel="stylesheet" href="didcomTemp.css?v=0.15.0">
 </head>
 <body>
 <div id="didcomTemp">
@@ -96,11 +96,16 @@
   <section class="dt-card">
     <div class="dt-card-head">
       <h2>温度逸脱履歴</h2>
+      <span class="dt-seg" role="tablist">
+        <button type="button" id="dt-ev-all" class="on" role="tab">すべての逸脱</button>
+        <button type="button" id="dt-ev-on" role="tab" title="逸脱のうち、エンジンONの時間だけを取り出して表示（冷凍機の異常の可能性がある時間）">エンジンON中の逸脱</button>
+      </span>
+      <span id="dt-ev-sum" class="dt-ev-sum"></span>
       <button id="dt-csv" class="dt-btn dt-btn-ghost">CSV出力</button>
     </div>
     <div class="dt-table-wrap">
       <table class="dt-table">
-        <thead><tr><th>車両</th><th>センサー</th><th>開始</th><th>終了</th><th>継続時間</th><th>最高/最低</th><th title="逸脱中のエンジンの状態（エンジンOFF時の上昇は冷凍機が止まっているためで異常ではありません）">エンジン</th><th title="逸脱開始の15分前〜逸脱終了までにドア開があったか">ドア開</th></tr></thead>
+        <thead id="dt-events-head"></thead>
         <tbody id="dt-events"></tbody>
       </table>
     </div>
@@ -165,6 +170,6 @@
     </div>
   </div>
 </div>
-<script src="didcomTemp.js?v=0.14.2"></script>
+<script src="didcomTemp.js?v=0.15.0"></script>
 </body>
 </html>
