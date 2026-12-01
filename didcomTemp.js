@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.14.0';
+  var VERSION = '0.14.1';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -374,7 +374,7 @@ geotab.addin.didcomTemp = function () {
         events.push(e);
       });
     });
-    events.sort(function (a, b) { return b.start - a.start; });
+    events.sort(function (a, b) { return a.start - b.start; });   // 上が古い、下が新しい（CSV・レポートも同じ順）
     data.events = events;
     var rows = vis.map(function (v) { return Object.assign({ v: v }, vehicleState(v)); })
       .sort(function (a, b) { return STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.v.name.localeCompare(b.v.name); });
