@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.12.1';
+  var VERSION = '0.12.2';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -548,9 +548,18 @@ geotab.addin.didcomTemp = function () {
 
     // 統計は表示範囲で計算
     var avg = all.length ? all.reduce(function (a, b) { return a + b; }, 0) / all.length : null;
-    var exMs = data.events.filter(function (e) { return e.devId === v.id; }).reduce(function (a, e) {
+    var exList = data.events.filter(function (e) { return e.devId === v.id; });
+    var exMs = exList.reduce(function (a, e) {
       return a + Math.max(0, Math.min(+(e.end || e.lastT), t1) - Math.max(+e.start, t0));
     }, 0);
+    // 逸脱のうちエンジンONと重なる時間（エンジンOFFで冷凍機が止まっている間の上昇は除く）
+    var exOnMs = !engine ? null : exList.reduce(function (a, e) {
+      var s = Math.max(+e.start, t0), en = Math.min(+(e.end || e.lastT), t1);
+      return a + engine.reduce(function (b, g) { return b + Math.max(0, Math.min(en, +g.end) - Math.max(s, +g.start)); }, 0);
+    }, 0);
+    var exStat = !engine ? ['逸脱時間合計', exMs ? fmtDur(exMs) : 'なし']
+      : ['逸脱時間（エンジンON中）', (exOnMs ? fmtDur(exOnMs) : 'なし') +
+          (exMs ? ' <small class="dt-muted">全体 ' + fmtDur(exMs) + '</small>' : '')];
     var tempStats;
     if (all.length) {
       tempStats = [['最低', fmtV(Math.min.apply(null, all))], ['最高', fmtV(Math.max.apply(null, all))], ['平均', fmtV(avg)]];
@@ -564,7 +573,7 @@ geotab.addin.didcomTemp = function () {
     var maxR = null, maxRT = null;
     lines.forEach(function (ln) { ln.vis.forEach(function (p) { if (p.r != null && (maxR == null || p.r > maxR)) { maxR = p.r; maxRT = p.t; } }); });
     var rateStat = ['最大上昇速度', maxR == null ? '-' : fmtRate(maxR) + ' <small class="dt-muted">' + fmtHM(maxRT) + '</small>', 0, isRise(maxR)];
-    $('dt-stats').innerHTML = tempStats.concat([rateStat, ['逸脱時間合計', exMs ? fmtDur(exMs) : 'なし']])
+    $('dt-stats').innerHTML = tempStats.concat([rateStat, exStat])
       .concat(!hasDoor() ? [] : doorData(v.id) ? [['ドア開 回数', doorsVis.length + '回'], ['ドア開 合計', doorMs ? fmtDur(doorMs) : 'なし']]
         : [['ドア開', '<span class="dt-muted">センサーのデータなし</span>']])
       .concat(engine ? [['エンジンON 合計', engMs ? fmtDur(engMs) : 'なし']] : [])
