@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.13.2';
+  var VERSION = '0.13.3';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -539,13 +539,36 @@ geotab.addin.didcomTemp = function () {
         prevDay = day;
       }
     }
+    // エンジンOFF中の範囲外は冷凍機が止まっているためで異常ではない → 赤ではなく穏やかな色で描く
+    // （イグニッションの記録が無い車両・記録より前の時間は従来どおり赤）
+    var ignArr = engine ? (data.ign[v.id] || []) : [], ign0 = ignArr.length ? ignArr[0].t : Infinity;
+    var engOff = function (t) { return !!engine && t >= ign0 && !engine.some(function (iv) { return t >= +iv.start && t < +iv.end; }); };
+    var offIv = [];
+    if (engine) {
+      var cur0 = Math.max(t0, ign0);
+      engine.slice().sort(function (a, b) { return a.start - b.start; }).forEach(function (iv) {
+        if (+iv.start > cur0) offIv.push([cur0, Math.min(+iv.start, t1)]);
+        cur0 = Math.max(cur0, +iv.end);
+      });
+      if (cur0 < t1) offIv.push([cur0, t1]);
+      offIv = offIv.filter(function (p) { return p[1] > p[0]; });
+    }
+    var clipRects = function (ivs) {
+      return ivs.map(function (p) { return '<rect x="' + x(p[0]).toFixed(1) + '" y="0" width="' + Math.max(0.5, x(p[1]) - x(p[0])).toFixed(1) + '" height="' + H + '"/>'; }).join('') || '<rect x="0" y="0" width="0" height="0"/>';
+    };
+    if (offIv.length) {   // 赤で描く範囲（OFF以外）と穏やかな色で描く範囲（OFF）
+      var notOff = [], c0 = t0;
+      offIv.forEach(function (p) { if (p[0] > c0) notOff.push([c0, p[0]]); c0 = p[1]; });
+      if (c0 < t1) notOff.push([c0, t1]);
+      svg += '<defs><clipPath id="dt-clip-red">' + clipRects(notOff) + '</clipPath><clipPath id="dt-clip-off">' + clipRects(offIv) + '</clipPath></defs>';
+    }
     svg += '<g clip-path="url(#dt-clip)">';
-    var markersShown = false, riseShown = false, outShown = false;
+    var markersShown = false, riseShown = false, outShown = false, offOutShown = false;
     lines.forEach(function (ln) {
       var pts = ln.draw.map(function (p) { return x(+p.t).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' ');
       // 急上昇の区間をオレンジの太い帯で強調（線の下に描く）
       if (!estimated) ln.draw.forEach(function (p, i) {
-        if (i === 0 || !isRise(p.r)) return;
+        if (i === 0 || !isRise(p.r) || engOff(+p.t)) return;   // エンジンOFF中の上昇は強調しない
         var q = ln.draw[i - 1]; riseShown = true;
         svg += '<line x1="' + x(+q.t).toFixed(1) + '" y1="' + y(q.v).toFixed(1) + '" x2="' + x(+p.t).toFixed(1) + '" y2="' + y(p.v).toFixed(1) +
           '" stroke="' + RISE_COLOR + '" stroke-width="8" stroke-linecap="round"/>';
@@ -554,13 +577,19 @@ geotab.addin.didcomTemp = function () {
       svg += '<polyline points="' + pts + '" fill="none" stroke="' + ln.c + '" stroke-width="1.8"' + dash + '/>';
       // しきい値の外に出た部分だけ赤で重ね描き（またいだ位置で正確に切り替わる）
       if (ln.draw.some(function (p) { return isOut(p.v); })) {
-        outShown = true;
-        svg += '<polyline class="dt-out-line" points="' + pts + '" fill="none" stroke="#dc2626" stroke-width="2.6" stroke-linejoin="round" clip-path="url(#dt-clip-out)"' + dash + '/>';
+        var redLine = '<polyline class="dt-out-line" points="' + pts + '" fill="none" stroke="#dc2626" stroke-width="2.6" stroke-linejoin="round" clip-path="url(#dt-clip-out)"' + dash + '/>';
+        if (!offIv.length) { outShown = true; svg += redLine; }
+        else {
+          outShown = outShown || ln.draw.some(function (p) { return isOut(p.v) && !engOff(+p.t); });
+          offOutShown = offOutShown || ln.draw.some(function (p) { return isOut(p.v) && engOff(+p.t); });
+          svg += '<g clip-path="url(#dt-clip-red)">' + redLine + '</g>' +
+            '<g clip-path="url(#dt-clip-off)"><polyline class="dt-out-line" points="' + pts + '" fill="none" stroke="' + OFF_OUT_COLOR + '" stroke-width="2.6" stroke-linejoin="round" clip-path="url(#dt-clip-out)"' + dash + '/></g>';
+        }
       }
       // 計測点を常に表示（点が密集して線が見えにくくなる場合のみ省略）
       if (ln.vis.length && ln.vis.length <= PW / 4) {
         markersShown = true;
-        ln.vis.forEach(function (p) { svg += '<circle class="dt-mpt" cx="' + x(+p.t).toFixed(1) + '" cy="' + y(p.v).toFixed(1) + '" r="2.6" fill="' + (isOut(p.v) ? '#dc2626' : ln.c) + '"/>'; });
+        ln.vis.forEach(function (p) { svg += '<circle class="dt-mpt" cx="' + x(+p.t).toFixed(1) + '" cy="' + y(p.v).toFixed(1) + '" r="2.6" fill="' + (isOut(p.v) ? (engOff(+p.t) ? OFF_OUT_COLOR : '#dc2626') : ln.c) + '"/>'; });
       }
     });
     svg += '</g>';
@@ -583,6 +612,7 @@ geotab.addin.didcomTemp = function () {
     $('dt-legend').innerHTML = lines.map(function (ln) { return '<span><i style="background:' + ln.c + '"></i>' + esc(sensorLabel(ln.d.name)) + '</span>'; }).join('') +
       '<span><i class="dt-th-swatch"></i>しきい値</span>' +
       (outShown ? '<span><i class="dt-out-swatch" style="background:#dc2626"></i>範囲外（危険）</span>' : '') +
+      (offOutShown ? '<span title="エンジンを切っている間は冷凍機が止まるため、温度の上昇は異常ではありません"><i class="dt-out-swatch" style="background:' + OFF_OUT_COLOR + '"></i>範囲外（エンジンOFF中）</span>' : '') +
       (hasDoor() ? (doorData(v.id) ? '<span><i class="dt-door-swatch" style="background:' + DOOR_COLOR + '"></i>ドア開</span>'
         : '<span class="dt-door-none" title="' + DOOR_NONE_NOTE + '"><i class="dt-door-swatch dt-door-swatch-none"></i>ドア：センサーのデータなし（未接続の可能性）</span>') : '') +
       (engine ? '<span><i class="dt-eng-swatch" style="background:' + ENGINE_ON + '"></i>エンジンON</span>' : '') +
@@ -623,7 +653,8 @@ geotab.addin.didcomTemp = function () {
     // 表示範囲内の最大上昇速度
     var maxR = null, maxRT = null;
     lines.forEach(function (ln) { ln.vis.forEach(function (p) { if (p.r != null && (maxR == null || p.r > maxR)) { maxR = p.r; maxRT = p.t; } }); });
-    var rateStat = ['最大上昇速度', maxR == null ? '-' : fmtRate(maxR) + ' <small class="dt-muted">' + fmtHM(maxRT) + '</small>', 0, isRise(maxR)];
+    var rateStat = ['最大上昇速度', maxR == null ? '-' : fmtRate(maxR) + ' <small class="dt-muted">' + fmtHM(maxRT) + '</small>' +
+      (isRise(maxR) && engOff(+maxRT) ? ' <small class="dt-muted">エンジンOFF中</small>' : ''), 0, isRise(maxR) && !engOff(+maxRT)];
     $('dt-stats').innerHTML = tempStats.concat([rateStat, exStat])
       .concat(!hasDoor() ? [] : doorData(v.id) ? [['ドア開 回数', doorsVis.length + '回'], ['ドア開 合計', doorMs ? fmtDur(doorMs) : 'なし']]
         : [['ドア開', '<span class="dt-muted">センサーのデータなし</span>']])
@@ -793,7 +824,7 @@ geotab.addin.didcomTemp = function () {
   }
 
   // ---------- エンジンのON/OFF（GOデバイスのイグニッション） ----------
-  var ignLoading = {}, ENGINE_ON = '#16a34a';
+  var ignLoading = {}, ENGINE_ON = '#16a34a', OFF_OUT_COLOR = '#94a3b8';   // エンジンOFF中の範囲外（穏やかな灰色）
   // 選択中の車両のイグニッション記録を期間分1回だけ読み込む（期間開始時点の状態を知るため1日前から）
   function ensureIgn(devId) {
     if (!data || !devId) return;
