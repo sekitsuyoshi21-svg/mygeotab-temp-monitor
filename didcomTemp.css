@@ -148,6 +148,17 @@
 #didcomTemp .dt-period svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 #didcomTemp .dt-period select { font-weight: 700; color: #78350f; border-color: #fcd34d; padding: 3px 6px; }
 #didcomTemp .dt-period select:focus { outline: 2px solid #f59e0b; outline-offset: 1px; }
+#didcomTemp .dt-past { display: inline-flex; align-items: center; gap: 4px; }
+#didcomTemp .dt-past[hidden] { display: none; }
+#didcomTemp .dt-past input { font: inherit; font-weight: 700; color: #78350f; border: 1px solid #fcd34d; border-radius: 4px; padding: 2px 4px; background: #fff; }
+#didcomTemp .dt-past input[hidden] { display: none; }
+#didcomTemp .dt-past button { font: inherit; font-size: 11px; color: #92400e; background: #fff; border: 1px solid #fcd34d; border-radius: 4px; padding: 3px 7px; cursor: pointer; }
+#didcomTemp .dt-past button:hover:not(:disabled) { background: #fef3c7; }
+#didcomTemp .dt-past button:disabled { opacity: .35; cursor: default; }
+#didcomTemp .dt-btn-month { background: #7c3aed; border-color: #7c3aed; }
+#didcomTemp .dt-btn-month:hover { background: #6d28d9; }
+#didcomTemp .dt-btn-month[hidden] { display: none; }
+#didcomTemp .dt-past-badge { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 10px; background: #fef3c7; color: #92400e; font-size: 12px; font-weight: 700; vertical-align: middle; }
 /* グループ・車両の選択（青い枠） */
 #didcomTemp .dt-pick { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border: 2px solid #0b5cad; border-radius: 6px;
   background: #eff6ff; color: #0b3d75; font-size: 13px; font-weight: 700; white-space: nowrap; }

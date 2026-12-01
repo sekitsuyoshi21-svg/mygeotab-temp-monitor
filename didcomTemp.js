@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.13.4';
+  var VERSION = '0.14.0';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -108,7 +108,7 @@ geotab.addin.didcomTemp = function () {
     });
   }
 
-  function loadLive(hours) {
+  function loadLive(range) {
     var ready = settings.diagnostics.length ? Promise.resolve() :
       detectProbes().then(function (list) {
         // 初回: リモートプローブ1〜4温度（KnownId: RemoteProbeNTemperatureId）を自動選択
@@ -123,8 +123,8 @@ geotab.addin.didcomTemp = function () {
     }
     return ready.then(function () {
       if (!settings.diagnostics.length) { var e = new Error('温度センサーの診断項目が自動検出できませんでした（' + detectInfo + '）。「設定」から対象の診断項目を検索して選んでください。'); e.info = true; throw e; }
-      var now = new Date(), from = new Date(now - hours * 3600e3);
-      var calls = [['Get', { typeName: 'Device', search: { fromDate: now.toISOString() }, resultsLimit: 5000 }]];
+      var now = new Date(range.to), from = new Date(range.from);   // now は期間の終わり（過去の期間ではその時刻）
+      var calls = [['Get', { typeName: 'Device', search: { fromDate: from.toISOString() }, resultsLimit: 5000 }]];
       var groupsP = call('Get', { typeName: 'Group' }).then(null, function () { return []; });   // グループ（会社・営業所など）。取れなくても動作は続ける
       settings.diagnostics.forEach(function (d) {
         calls.push(['Get', { typeName: 'StatusData', search: { diagnosticSearch: { id: d.id }, fromDate: from.toISOString(), toDate: now.toISOString() }, resultsLimit: 50000 }]);
@@ -171,8 +171,8 @@ geotab.addin.didcomTemp = function () {
   }
 
   // ---------- デモデータ ----------
-  function loadDemo(hours) {
-    var now = Date.now(), from = now - hours * 3600e3, step = 5 * 60000;
+  function loadDemo(range) {
+    var now = range.to, from = range.from, step = (now - from > 3 * 24 * 3600e3 ? 15 : 5) * 60000;
     var diags = [{ id: 'd1', name: 'Remote probe 1 temperature' }, { id: 'd2', name: 'Remote probe 2 temperature' }];
     var names = ['名古屋 800 い 25-01', '名古屋 800 い 25-02', '品川 800 か 10-11', '品川 800 か 10-12', '大阪 800 さ 31-07', '大阪 800 さ 31-08', '福岡 800 た 44-20', '札幌 800 な 52-03'];
     var seed = 7; function rnd() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
@@ -187,6 +187,7 @@ geotab.addin.didcomTemp = function () {
           var h = (now - t) / 3600e3;
           if (vi === 2 && h > 5 && h < 5.6) v += 9;                 // 荷積み時の逸脱（35分）
           if (vi === 4 && Math.abs(h - 9) < 0.06) v += 7;           // ドア開閉の一瞬（除外される）
+          if (vi === 0 && h > 24 && h % 97 < 0.7) v += 6;           // 長い期間用：約4日ごとに40分の逸脱
           if (vi === 5 && h < 1.2) v += (1.2 - h) * 8;               // 現在も上昇中
           if (vi === 1) {                                            // 範囲内だが急上昇中（冷凍機の故障の兆候）
             if (h < 0.9) v += -3 + (0.9 - h) * 4;                    // 直近54分で +4℃/時
@@ -291,6 +292,13 @@ geotab.addin.didcomTemp = function () {
       var p = arr[arr.length - 1]; latest.push({ diag: d, v: p.v, t: p.t, r: p.r });
       if (!last || p.t > last) last = p.t;
     });
+    if (data.past) {   // 過去の期間：エンジンON中の逸脱があれば「逸脱あり」、OFF中の逸脱だけなら「エンジンOFF」
+      var evs = (data.events || []).filter(function (e) { return e.devId === v.id; }), eng = engineIntervals(v.id);
+      var onEv = evs.some(function (e) {
+        return !eng || eng.some(function (g) { return +g.start < +(e.end || e.lastT) && +g.end > +e.start; });
+      });
+      return { latest: latest, last: last, status: !latest.length ? 'none' : onEv ? 'ng' : evs.length ? 'engoff' : 'ok' };
+    }
     var status = !latest.length ? 'none'
       : (Date.now() - last > settings.staleMinutes * 60000) ? 'stale'
       : latest.some(function (l) { return isOut(l.v); }) ? 'ng'
@@ -357,8 +365,6 @@ geotab.addin.didcomTemp = function () {
     Object.keys(data.series).forEach(function (dev) { Object.keys(data.series[dev]).forEach(function (k) { computeRates(data.series[dev][k]); }); });
     buildGroups(); renderGroupSelect();
     var vis = data.vehicles.filter(inGroup);   // 選んだグループの車両だけで集計・表示
-    var rows = vis.map(function (v) { return Object.assign({ v: v }, vehicleState(v)); })
-      .sort(function (a, b) { return STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.v.name.localeCompare(b.v.name); });
     var events = [];
     vis.forEach(function (v) {
       var doors = doorIntervals(v.id);
@@ -370,14 +376,18 @@ geotab.addin.didcomTemp = function () {
     });
     events.sort(function (a, b) { return b.start - a.start; });
     data.events = events;
+    var rows = vis.map(function (v) { return Object.assign({ v: v }, vehicleState(v)); })
+      .sort(function (a, b) { return STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.v.name.localeCompare(b.v.name); });
 
     $('kpi-total').textContent = rows.length;
     $('kpi-stale').parentNode.title = settings.staleMinutes + '分以上、温度データが届いていない車両';
+    // 過去の期間は「今の状態」ではなく「期間内に逸脱があったか」を表示
+    $('kpi-ng').previousElementSibling.textContent = data.past ? '逸脱あり（期間内）' : '温度逸脱中';
     ['ok', 'ng', 'rise', 'stale'].forEach(function (k) {
-      var n = rows.filter(function (r) { return r.status === k; }).length;
-      $('kpi-' + k).textContent = n;
+      var n = rows.filter(function (r) { return r.status === k; }).length, na = data.past && (k === 'rise' || k === 'stale');
+      $('kpi-' + k).textContent = na ? '-' : n;
       // 温度逸脱中・急上昇は1件以上でカードを塗りつぶして警告
-      if (k === 'ng' || k === 'rise' || k === 'stale') $('kpi-' + k).parentNode.classList.toggle('active', n > 0);
+      if (k === 'ng' || k === 'rise' || k === 'stale') $('kpi-' + k).parentNode.classList.toggle('active', !na && n > 0);
     });
     $('kpi-events').textContent = events.length;
 
@@ -385,13 +395,13 @@ geotab.addin.didcomTemp = function () {
     renderVehicleSelect(rows);
     $('dt-vehicles').innerHTML = rows.filter(function (r) { return !filter || r.v.name.indexOf(filter) >= 0; }).map(function (r) {
       var temps = r.latest.map(function (l) {
-        var rate = r.status !== 'stale' && l.r != null
+        var rate = !data.past && r.status !== 'stale' && l.r != null
           ? ' <span class="dt-rate' + (isRise(l.r) ? ' up' : '') + '">' + (l.r >= 0 ? '↑' : '↓') + fmtRate(l.r) + '</span>' : '';
         return '<span class="dt-temp' + (isOut(l.v) ? ' ng' : '') + '"><small>' + esc(sensorLabel(l.diag.name)) + '</small>' + fmtV(l.v) + rate + '</span>';
       }).join('');
       return '<tr data-id="' + esc(r.v.id) + '"' + (r.v.id === selectedId ? ' class="selected"' : '') + '>' +
-        '<td><span class="dt-status ' + r.status + '">' + STATUS_TEXT[r.status] + '</span></td>' +
-        '<td>' + esc(r.v.name) + '</td><td>' + (temps || '-') + '</td><td title="' + fmtT(r.last) + '">' + ago(r.last) + '</td></tr>';
+        '<td><span class="dt-status ' + r.status + '">' + (data.past && r.status === 'ng' ? '逸脱あり' : STATUS_TEXT[r.status]) + '</span></td>' +
+        '<td>' + esc(r.v.name) + '</td><td>' + (temps || '-') + '</td><td title="' + fmtT(r.last) + '">' + (data.past ? fmtT(r.last) : ago(r.last)) + '</td></tr>';
     }).join('') || '<tr><td colspan="4" class="dt-muted">温度データのある車両がありません</td></tr>';
 
     var names = {}; data.vehicles.forEach(function (v) { names[v.id] = v.name; });
@@ -408,7 +418,6 @@ geotab.addin.didcomTemp = function () {
   function renderDetail(forceW) {
     var v = data.vehicles.filter(function (x) { return x.id === selectedId; })[0];
     var vsel = $('dt-vehicle'); if (vsel && v && vsel.value !== v.id) vsel.value = v.id;
-    $('dt-range-label').textContent = '基準 ' + settings.min + '〜' + settings.max + '℃';
     var chart = $('dt-chart');
     if (!v) { chart.innerHTML = '<div class="empty">車両を選択してください</div>'; $('dt-legend').innerHTML = ''; $('dt-stats').innerHTML = ''; return; }
     if (!forceW) { ensureLogs(v.id); ensureIgn(v.id); }   // 吹き出しの「場所」用に位置記録、エンジンの帯用にイグニッションを先読み
@@ -533,8 +542,8 @@ geotab.addin.didcomTemp = function () {
       var day = jd.slice(5, 10).replace('-', '/'), hm = jd.slice(11, 16);
       svg += '<line x1="' + tx.toFixed(1) + '" x2="' + tx.toFixed(1) + '" y1="' + T + '" y2="' + axisY + '" stroke="#eef0f3"/>' +
         '<line x1="' + tx.toFixed(1) + '" x2="' + tx.toFixed(1) + '" y1="' + axisY + '" y2="' + (axisY + 5) + '" stroke="#9ca3af"/>' +
-        '<text x="' + tx.toFixed(1) + '" y="' + (axisY + 18) + '" font-size="12" font-weight="600" text-anchor="middle" fill="#374151">' + hm + '</text>';
-      if (day !== prevDay) {
+        '<text x="' + tx.toFixed(1) + '" y="' + (axisY + 18) + '" font-size="12" font-weight="600" text-anchor="middle" fill="#374151">' + (step >= 24 * HR ? day : hm) + '</text>';
+      if (step < 24 * HR && day !== prevDay) {   // 1日以上の目盛りは日付だけ（「00:00」は省略）
         svg += '<text x="' + tx.toFixed(1) + '" y="' + (axisY + 33) + '" font-size="11" text-anchor="middle" fill="#6b7280">' + day + '</text>';
         prevDay = day;
       }
@@ -741,7 +750,8 @@ geotab.addin.didcomTemp = function () {
   }
   function updateZoomUi(t0, t1) {
     var btn = $('dt-zoom-reset'); if (btn) btn.hidden = !zoom;
-    $('dt-range-label').textContent = (zoom ? '表示範囲 ' + fmtT(new Date(t0)) + '〜' + fmtT(new Date(t1)) + '（' + fmtDur(t1 - t0) + '）・' : '') +
+    $('dt-range-label').innerHTML = (data && data.rangeLabel ? '<span class="dt-past-badge">' + esc(data.rangeLabel) + (data.past ? '' : '（途中まで）') + '</span> ' : '') +
+      (zoom ? '表示範囲 ' + fmtT(new Date(t0)) + '〜' + fmtT(new Date(t1)) + '（' + fmtDur(t1 - t0) + '）・' : '') +
       '基準 ' + settings.min + '〜' + settings.max + '℃';
   }
   function resetZoom() { if (!zoom) return; zoom = null; hideHover(); renderDetail(); }
@@ -1183,12 +1193,54 @@ geotab.addin.didcomTemp = function () {
     tip.style.top = Math.max(0, ev.clientY - chart.getBoundingClientRect().top - tip.offsetHeight / 2) + 'px';
   }
 
+  // ---------- 期間（直近◯時間／日付を指定／月を指定） ----------
+  var DAY = 24 * 3600e3;
+  function jstYmd(ms) { return new Date(ms + 9 * 3600e3).toISOString().slice(0, 10); }
+  function jstMidnight(ymd) { return Date.parse(ymd + 'T00:00:00+09:00'); }
+  function addMonth(ym, n) { var y = +ym.slice(0, 4), m = +ym.slice(5, 7) - 1 + n; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return y + '-' + ('0' + (m + 1)).slice(-2); }
+  // 期間 { from, to, past(過去の期間＝現在を含まない), mode, label }
+  function getRange() {
+    var mode = $('dt-hours').value, now = Date.now(), from, to, label;
+    if (mode === 'day') {
+      var d = $('dt-date').value || jstYmd(now - DAY);
+      from = jstMidnight(d); to = from + DAY;
+      label = d.replace(/-/g, '/') + '（' + '日月火水木金土'[new Date(from + 9 * 3600e3).getUTCDay()] + '）';
+    } else if (mode === 'month') {
+      var m = $('dt-month').value || addMonth(jstYmd(now).slice(0, 7), -1);
+      from = jstMidnight(m + '-01'); to = jstMidnight(addMonth(m, 1) + '-01');
+      label = m.slice(0, 4) + '年' + (+m.slice(5, 7)) + '月';
+    } else {
+      to = now; from = now - (+mode || 24) * 3600e3; label = '';
+    }
+    var past = to <= now - 60000;
+    if (to > now) to = now;
+    return { from: from, to: to, past: past && (mode === 'day' || mode === 'month'), mode: mode, label: label };
+  }
+  function updatePeriodUi() {
+    var mode = $('dt-hours').value, now = Date.now(), pick = mode === 'day' || mode === 'month';
+    $('dt-past').hidden = !pick;
+    $('dt-date').hidden = mode !== 'day'; $('dt-month').hidden = mode !== 'month';
+    if (mode === 'day' && !$('dt-date').value) $('dt-date').value = jstYmd(now - DAY);          // 初期値は昨日
+    if (mode === 'month' && !$('dt-month').value) $('dt-month').value = addMonth(jstYmd(now).slice(0, 7), -1);   // 初期値は先月
+    $('dt-date').max = jstYmd(now); $('dt-month').max = jstYmd(now).slice(0, 7);
+    $('dt-next').disabled = mode === 'day' ? $('dt-date').value >= jstYmd(now) : mode === 'month' ? $('dt-month').value >= jstYmd(now).slice(0, 7) : true;
+    $('dt-month-report').hidden = mode !== 'month';
+  }
+  function stepPeriod(n) {
+    var mode = $('dt-hours').value;
+    if (mode === 'day') $('dt-date').value = jstYmd(jstMidnight($('dt-date').value || jstYmd(Date.now())) + n * DAY + 12 * 3600e3);
+    else if (mode === 'month') $('dt-month').value = addMonth($('dt-month').value || jstYmd(Date.now()).slice(0, 7), n);
+    else return;
+    updatePeriodUi(); zoom = null; refresh();
+  }
+
   // ---------- 更新・CSV ----------
   function refresh() {
     if (loading) return; loading = true;
     $('dt-refresh').disabled = true;
-    var hours = +$('dt-hours').value;
-    (demo ? loadDemo(hours) : loadLive(hours)).then(function (d) {
+    var range = getRange();
+    (demo ? loadDemo(range) : loadLive(range)).then(function (d) {
+      d.past = range.past; d.rangeLabel = range.label; d.mode = range.mode;
       data = d;
       showMsg(demo ? 'MyGeotab外で開いているため、デモデータを表示しています。'
         : !d.vehicles.length ? '監視対象：' + d.diagnostics.map(function (x) { return x.name; }).join('、') + '。期間内にデータがある車両はまだありません（センサーの有効化・MAC登録後に表示されます）。'
@@ -1201,7 +1253,7 @@ geotab.addin.didcomTemp = function () {
   }
   function schedule() {
     clearInterval(timer); timer = null;
-    if ($('dt-auto').checked) timer = setInterval(refresh, AUTO_MS);
+    if ($('dt-auto').checked) timer = setInterval(function () { if (!getRange().past) refresh(); }, AUTO_MS);   // 過去の期間は自動更新しない
   }
 
   function exportCsv() {
@@ -1264,7 +1316,8 @@ geotab.addin.didcomTemp = function () {
     });
   }
 
-  function buildReportCanvas() {
+  function buildReportCanvas(opt) {
+    opt = opt || {};
     var v = data && data.vehicles.filter(function (x) { return x.id === selectedId; })[0];
     if (!v || !chartCtx) return Promise.reject(new Error('出力するグラフがありません。車両を選択してください。'));
     var BW = 1100, PAD = 32, CW = BW - PAD * 2, S = 2;
@@ -1273,7 +1326,7 @@ geotab.addin.didcomTemp = function () {
     return loadImage(info.svg).then(function (img) {
       var evs = (data.events || []).filter(function (e) { return e.devId === v.id && +e.start < info.t1 && +(e.end || e.lastT) > info.t0; });
       var shown = evs.slice(0, 12);
-      var statCols = Math.max(1, Math.min(info.stats.length, Math.floor((CW + 10) / 130))), statRows = Math.ceil(info.stats.length / statCols);
+      var statCols = Math.max(1, Math.min(info.stats.length, 6)), statRows = Math.ceil(info.stats.length / statCols);
       var cv = document.createElement('canvas'); cv.width = BW * S; cv.height = 1400 * S;
       var g = cv.getContext('2d'); g.scale(S, S);
       g.fillStyle = '#fff'; g.fillRect(0, 0, BW, 1400);
@@ -1281,7 +1334,7 @@ geotab.addin.didcomTemp = function () {
         g.font = (weight || 400) + ' ' + size + 'px ' + FONT; g.fillStyle = color || '#1f2937'; g.textAlign = align || 'left'; g.fillText(s, x, yy);
       }
       var y = PAD;
-      text('温度記録レポート', PAD, y + 22, 22, '#111827', 700);
+      text(opt.title || '温度記録レポート', PAD, y + 22, 22, '#111827', 700);
       text('出力日時：' + fmtFull(new Date()), BW - PAD, y + 22, 12, '#6b7280', 400, 'right');
       y += 34; g.fillStyle = '#0b5cad'; g.fillRect(PAD, y, CW, 2); y += 24;
       text('車両：' + v.name + '　　センサー：' + info.sensors.join('、'), PAD, y, 14, '#1f2937', 700); y += 22;
@@ -1291,6 +1344,8 @@ geotab.addin.didcomTemp = function () {
       // 凡例
       var lx = PAD;
       info.legend.forEach(function (l) {
+        g.font = '400 12px ' + FONT;
+        if (lx > PAD && lx + 22 + g.measureText(l.text).width > BW - PAD) { lx = PAD; y += 22; }   // 幅に収まらなければ改行
         g.fillStyle = l.color;
         if (l.dot) { g.beginPath(); g.arc(lx + 4, y + 9, 3.5, 0, Math.PI * 2); g.fill(); lx += 12; }
         else if (l.dashed) {
@@ -1311,11 +1366,22 @@ geotab.addin.didcomTemp = function () {
           g.strokeRect(cx + 0.5, cy + 0.5, bw - 1, 49); g.setLineDash([]);
         }
         text(s.label, cx + 10, cy + 18, 11, s.est ? '#92400e' : '#6b7280');
-        text(s.value, cx + 10, cy + 39, 15, s.rise ? '#c2410c' : s.est ? '#78350f' : '#111827', 700);
+        var fs = 15; g.font = '700 15px ' + FONT;
+        while (fs > 11 && g.measureText(s.value).width > bw - 16) { fs--; g.font = '700 ' + fs + 'px ' + FONT; }   // 枠に収まるよう文字を小さく
+        text(s.value, cx + 10, cy + 39, fs, s.rise ? '#c2410c' : s.est ? '#78350f' : '#111827', 700);
       });
       y += statRows * 58;
       if (info.note) { text(info.note, PAD, y + 12, 11, '#92400e'); y += 22; }
       y += 22;
+      if (opt.summary) {   // 月次レポート：逸脱履歴は後のページに全件出すので、ここは月のまとめ
+        text('この月のまとめ', PAD, y, 14, '#111827', 700); y += 12;
+        opt.summary.forEach(function (s) { text('・' + s, PAD + 6, y + 14, 13, '#1f2937'); y += 22; });
+        y += 10;
+        text('MyGeotab 温度モニター v' + VERSION + '　｜　時刻は日本時間　｜　日別一覧・温度逸脱履歴（全件）は次のページ以降', PAD, y, 10, '#9ca3af');
+        var oh = y + PAD - 12, oc = document.createElement('canvas');
+        oc.width = BW * S; oc.height = oh * S; oc.getContext('2d').drawImage(cv, 0, 0);
+        return { canvas: oc, name: '' };
+      }
       // 逸脱履歴
       text('温度逸脱履歴（この期間）', PAD, y, 14, '#111827', 700); y += 10;
       var cols = [['センサー', 0], ['開始', 110], ['終了', 290], ['継続時間', 470], ['最高/最低', 610], ['ドア開', 750]];
@@ -1340,27 +1406,173 @@ geotab.addin.didcomTemp = function () {
   }
 
   // JPEG画像1枚をA4横に貼ったPDFを生成（外部ライブラリ不要）
-  function makePdf(jpg, imgW, imgH) {
-    var PW = 842, PH = 595, M = 24, sc = Math.min((PW - 2 * M) / imgW, (PH - 2 * M) / imgH);
-    var dw = imgW * sc, dh = imgH * sc, dx = (PW - dw) / 2, dy = PH - M - dh;   // 上寄せ
-    var content = 'q ' + dw.toFixed(2) + ' 0 0 ' + dh.toFixed(2) + ' ' + dx.toFixed(2) + ' ' + dy.toFixed(2) + ' cm /Im0 Do Q';
-    var parts = [], len = 0, offs = [];
+  function makePdf(jpg, imgW, imgH) { return makePdfPages([{ jpg: jpg, w: imgW, h: imgH }]); }
+  // 複数ページ版：pages = [{ jpg: Uint8Array, w, h }]（各ページA4横に1枚ずつ）
+  function makePdfPages(pages) {
+    var PW = 842, PH = 595, M = 24, parts = [], len = 0, offs = [], N = pages.length;
     function str(s) { var b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 0xff; parts.push(b); len += b.length; }
     function obj(n, body) { offs[n] = len; str(n + ' 0 obj\n' + body + '\nendobj\n'); }
     str('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n');
     obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
-    obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
-    obj(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>');
-    offs[4] = len;
-    str('4 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + imgW + ' /Height ' + imgH +
-      ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jpg.length + ' >>\nstream\n');
-    parts.push(jpg); len += jpg.length;
-    str('\nendstream\nendobj\n');
-    obj(5, '<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream');
-    var xref = len, x = 'xref\n0 6\n0000000000 65535 f \n';
-    for (var n = 1; n <= 5; n++) x += ('0000000000' + offs[n]).slice(-10) + ' 00000 n \n';
-    str(x + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
+    var kids = pages.map(function (p, i) { return (3 + i * 3) + ' 0 R'; }).join(' ');
+    obj(2, '<< /Type /Pages /Kids [' + kids + '] /Count ' + N + ' >>');
+    pages.forEach(function (p, i) {
+      var pn = 3 + i * 3, im = pn + 1, cn = pn + 2;
+      var sc = Math.min((PW - 2 * M) / p.w, (PH - 2 * M) / p.h);
+      var dw = p.w * sc, dh = p.h * sc, dx = (PW - dw) / 2, dy = PH - M - dh;   // 上寄せ
+      var content = 'q ' + dw.toFixed(2) + ' 0 0 ' + dh.toFixed(2) + ' ' + dx.toFixed(2) + ' ' + dy.toFixed(2) + ' cm /Im0 Do Q';
+      obj(pn, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Resources << /XObject << /Im0 ' + im + ' 0 R >> >> /Contents ' + cn + ' 0 R >>');
+      offs[im] = len;
+      str(im + ' 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + p.w + ' /Height ' + p.h +
+        ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + p.jpg.length + ' >>\nstream\n');
+      parts.push(p.jpg); len += p.jpg.length;
+      str('\nendstream\nendobj\n');
+      obj(cn, '<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream');
+    });
+    var total = 3 + N * 3, xref = len, x = 'xref\n0 ' + total + '\n0000000000 65535 f \n';
+    for (var n = 1; n < total; n++) x += ('0000000000' + offs[n]).slice(-10) + ' 00000 n \n';
+    str(x + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
     return new Blob(parts, { type: 'application/pdf' });
+  }
+  function canvasJpg(cv) {
+    return new Promise(function (res, rej) {
+      cv.toBlob(function (b) {
+        if (!b) return rej(new Error('PDFの作成に失敗しました。'));
+        var fr = new FileReader();
+        fr.onload = function () { res({ jpg: new Uint8Array(fr.result), w: cv.width, h: cv.height }); };
+        fr.onerror = function () { rej(new Error('PDFの作成に失敗しました。')); };
+        fr.readAsArrayBuffer(b);
+      }, 'image/jpeg', 0.92);
+    });
+  }
+
+  // ---------- 月次レポート ----------
+  // 位置記録・エンジン・ゾーンの読み込みを待つ（最大20秒）
+  function waitDetailData(devId) {
+    ensureLogs(devId); ensureIgn(devId); ensureZones();
+    return new Promise(function (res) {
+      var t0 = Date.now();
+      (function chk() {
+        if ((data.logs && data.logs[devId] && data.ign && data.ign[devId] && zones) || Date.now() - t0 > 20000) return res();
+        setTimeout(chk, 300);
+      })();
+    });
+  }
+  function clipMs(ivs, a, b) {
+    return (ivs || []).reduce(function (s, iv) { return s + Math.max(0, Math.min(+iv.end, b) - Math.max(+iv.start, a)); }, 0);
+  }
+  // 日別の集計（日本時間の0時〜24時）
+  function dailyRows(v) {
+    var s = data.series[v.id] || {}, eng = engineIntervals(v.id), doors = hasDoor() && doorData(v.id) ? doorIntervals(v.id) : null;
+    var ctr = centerFor(v.id), evs = (data.events || []).filter(function (e) { return e.devId === v.id; });
+    var rows = [];
+    for (var d0 = +data.from; d0 < +data.to; d0 += DAY) {
+      var d1 = Math.min(d0 + DAY, +data.to), vals = [];
+      data.diagnostics.forEach(function (dg) { (s[dg.id] || []).forEach(function (p) { if (+p.t >= d0 && +p.t < d1) vals.push(p.v); }); });
+      var dayEv = evs.map(function (e) { return { s: Math.max(+e.start, d0), e: Math.min(+(e.end || e.lastT), d1), start: +e.start }; }).filter(function (x) { return x.e > x.s; });
+      var exMs = dayEv.reduce(function (a, x) { return a + x.e - x.s; }, 0);
+      var exOn = eng ? dayEv.reduce(function (a, x) { return a + clipMs(eng, x.s, x.e); }, 0) : null;
+      var dep = null, ret = null;
+      if (ctr) ctr.iv.forEach(function (iv) {
+        if (!iv.ongoing && +iv.end >= d0 && +iv.end < d1 && dep == null) dep = +iv.end;
+        if (+iv.start >= d0 && +iv.start < d1 && +iv.start > +data.from) ret = +iv.start;
+      });
+      rows.push({ d0: d0, n: vals.length, min: vals.length ? Math.min.apply(null, vals) : null, max: vals.length ? Math.max.apply(null, vals) : null,
+        avg: vals.length ? vals.reduce(function (a, b) { return a + b; }, 0) / vals.length : null,
+        exN: dayEv.filter(function (x) { return x.start >= d0; }).length, exMs: exMs, exOn: exOn,
+        engMs: eng ? clipMs(eng, d0, d1) : null, doorN: doors ? doors.filter(function (iv) { return +iv.start >= d0 && +iv.start < d1; }).length : null,
+        dep: dep, ret: ret });
+    }
+    return rows;
+  }
+  // 表のページ（A4横の比率）を描く共通処理
+  function tablePage(title, sub, cols, rows, foot) {
+    var BW = 1100, BH = Math.round(BW * 595 / 842), PAD = 32, S = 2, cv = document.createElement('canvas');
+    cv.width = BW * S; cv.height = BH * S;
+    var g = cv.getContext('2d'); g.scale(S, S); g.fillStyle = '#fff'; g.fillRect(0, 0, BW, BH);
+    function text(s, x, yy, size, color, weight, align) { g.font = (weight || 400) + ' ' + size + 'px ' + FONT; g.fillStyle = color || '#1f2937'; g.textAlign = align || 'left'; g.fillText(s, x, yy); }
+    var y = PAD;
+    text(title, PAD, y + 18, 18, '#111827', 700); text(sub, BW - PAD, y + 18, 12, '#6b7280', 400, 'right');
+    y += 28; g.fillStyle = '#0b5cad'; g.fillRect(PAD, y, BW - PAD * 2, 2); y += 10;
+    var rh = Math.min(26, Math.floor((BH - y - PAD - 30) / (rows.length + 1)));
+    g.fillStyle = '#f3f4f6'; g.fillRect(PAD, y, BW - PAD * 2, rh);
+    cols.forEach(function (c) { text(c[0], PAD + c[1] + (c[2] === 'right' ? c[3] : 8), y + rh - 7, 11, '#6b7280', 700, c[2]); });
+    y += rh;
+    rows.forEach(function (r) {
+      if (r.bg) { g.fillStyle = r.bg; g.fillRect(PAD, y, BW - PAD * 2, rh); }
+      r.cells.forEach(function (cell, i) {
+        var c = cols[i], o = typeof cell === 'object' && cell ? cell : { t: cell };
+        text(o.t == null ? '-' : String(o.t), PAD + c[1] + (c[2] === 'right' ? c[3] : 8), y + rh - 7, 12, o.color || '#1f2937', o.bold || r.bold ? 700 : 400, c[2]);
+      });
+      g.fillStyle = '#e5e7eb'; g.fillRect(PAD, y + rh - 1, BW - PAD * 2, 1); y += rh;
+    });
+    text(foot, PAD, BH - PAD + 8, 10, '#9ca3af');
+    return cv;
+  }
+  function exportMonthly() {
+    var v = data && data.vehicles.filter(function (x) { return x.id === selectedId; })[0];
+    if (!v || data.mode !== 'month') { alert('期間で「月を指定」を選び、車両を選択してください。'); return; }
+    var btn = $('dt-month-report'); btn.disabled = true;
+    var oldZoom = zoom; zoom = null;
+    var month = data.rangeLabel + (data.past ? '' : '（' + fmtFull(data.to) + ' まで）');
+    waitDetailData(v.id).then(function () {
+      renderDetail();
+      var rows = dailyRows(v), eng = engineIntervals(v.id);
+      var evs = (data.events || []).filter(function (e) { return e.devId === v.id; }).slice().sort(function (a, b) { return a.start - b.start; });
+      var exAll = rows.reduce(function (a, r) { return a + r.exMs; }, 0), exOn = eng ? rows.reduce(function (a, r) { return a + r.exOn; }, 0) : null;
+      var dataDays = rows.filter(function (r) { return r.n; }).length, exDays = rows.filter(function (r) { return r.exMs > 0; }).length;
+      var summary = [
+        '温度データのある日：' + dataDays + '日 ／ ' + rows.length + '日',
+        '温度逸脱：' + evs.length + '件（' + exDays + '日）　合計 ' + (exAll ? fmtDur(exAll) : 'なし') +
+          (eng ? '　うちエンジンON中 ' + (exOn ? fmtDur(exOn) : 'なし') + '（冷凍機の異常の可能性があるのはこちら）' : '')
+      ];
+      if (eng) summary.push('エンジンON 合計：' + fmtDur(rows.reduce(function (a, r) { return a + r.engMs; }, 0)));
+      var ctr = centerFor(v.id);
+      if (ctr) summary.push(centerLabel(ctr) + '　センターを出発した日：' + rows.filter(function (r) { return r.dep != null; }).length + '日');
+      return buildReportCanvas({ title: '月次温度記録レポート　' + data.rangeLabel, summary: summary }).then(function (p1) {
+        var pages = [p1.canvas], wk = '日月火水木金土';
+        var f = function (x) { return x == null ? '-' : fmtV(x); }, hm = function (ms) { return ms == null ? '-' : fmtHM(new Date(ms)); };
+        var foot = function (n) { return 'MyGeotab 温度モニター v' + VERSION + '　｜　' + v.name + '　｜　' + month + '　｜　時刻は日本時間'; };
+        // 日別一覧
+        var cols = [['日付', 0], ['最低', 90, 'right', 60], ['最高', 160, 'right', 60], ['平均', 230, 'right', 60], ['逸脱', 300, 'right', 40],
+          ['逸脱時間（エンジンON中）', 350], ['逸脱時間（全体）', 520], ['エンジンON', 650], ['ドア開', 760], ['センター出発', 840], ['センター帰着', 940]];
+        var trs = rows.map(function (r) {
+          var dw = new Date(r.d0 + 9 * 3600e3).getUTCDay(), date = jstYmd(r.d0).slice(5).replace('-', '/') + '（' + wk[dw] + '）';
+          return { bg: dw === 0 || dw === 6 ? '#fafafa' : null, cells: [
+            { t: date, color: dw === 0 ? '#dc2626' : dw === 6 ? '#2563eb' : null },
+            { t: f(r.min), color: r.min != null && isOut(r.min) ? '#dc2626' : null }, { t: f(r.max), color: r.max != null && isOut(r.max) ? '#dc2626' : null }, f(r.avg),
+            r.n ? r.exN + '件' : '-',
+            eng ? { t: r.exOn ? fmtDur(r.exOn) : r.n ? 'なし' : '-', color: r.exOn ? '#dc2626' : null, bold: !!r.exOn } : '記録なし',
+            r.exMs ? fmtDur(r.exMs) : r.n ? 'なし' : '-', eng ? (r.engMs ? fmtDur(r.engMs) : 'なし') : '-',
+            r.doorN == null ? (hasDoor() ? 'データなし' : '-') : r.doorN + '回', hm(r.dep), hm(r.ret)] };
+        });
+        var all = rows.filter(function (r) { return r.n; });
+        trs.push({ bold: true, bg: '#eef2ff', cells: ['月合計',
+          all.length ? fmtV(Math.min.apply(null, all.map(function (r) { return r.min; }))) : '-', all.length ? fmtV(Math.max.apply(null, all.map(function (r) { return r.max; }))) : '-',
+          all.length ? fmtV(all.reduce(function (a, r) { return a + r.avg * r.n; }, 0) / all.reduce(function (a, r) { return a + r.n; }, 0)) : '-',
+          evs.length + '件', eng ? (exOn ? fmtDur(exOn) : 'なし') : '記録なし', exAll ? fmtDur(exAll) : 'なし',
+          eng ? fmtDur(rows.reduce(function (a, r) { return a + r.engMs; }, 0)) : '-',
+          rows.some(function (r) { return r.doorN != null; }) ? rows.reduce(function (a, r) { return a + (r.doorN || 0); }, 0) + '回' : '-', '', ''] });
+        pages.push(tablePage('日別一覧　' + data.rangeLabel, v.name + '　基準 ' + settings.min + '〜' + settings.max + '℃', cols, trs, foot()));
+        // 温度逸脱履歴（全件、1ページ22件）
+        var ecols = [['No.', 0], ['センサー', 40], ['開始', 140], ['終了', 300], ['継続時間', 460], ['最高/最低', 580], ['エンジン', 690], ['ON中の時間', 790], ['ドア開', 920]];
+        var erows = evs.map(function (e, i) {
+          var a = +e.start, b = +(e.end || e.lastT), on = eng ? clipMs(eng, a, b) : null;
+          var st = !eng ? '記録なし' : on <= 0 ? 'OFF中' : on >= b - a - 60000 ? 'ON中' : '一部ON';
+          return { cells: [i + 1, sensorLabel(e.diag.name), fmtFull(e.start), e.end ? fmtFull(e.end) : '継続中', fmtDur(e.duration), { t: fmtV(e.peak), color: '#dc2626' },
+            { t: st, color: st === 'OFF中' ? '#64748b' : st === '記録なし' ? null : '#dc2626', bold: st !== 'OFF中' && st !== '記録なし' }, on == null ? '-' : on ? fmtDur(on) : 'なし',
+            !hasDoor() ? '未設定' : !doorData(e.devId) ? DOOR_NONE : e.door ? 'あり' : '-'] };
+        });
+        if (!erows.length) erows = [{ cells: ['', 'この月の逸脱はありません'] }];
+        for (var i = 0, pg = 1, np = Math.ceil(erows.length / 22); i < erows.length; i += 22, pg++) {
+          pages.push(tablePage('温度逸脱履歴　' + data.rangeLabel + (np > 1 ? '（' + pg + '/' + np + '）' : ''), v.name + '　全' + evs.length + '件', ecols, erows.slice(i, i + 22), foot()));
+        }
+        return Promise.all(pages.map(canvasJpg)).then(function (jpgs) {
+          download(makePdfPages(jpgs), '月次温度記録_' + v.name.replace(/[\\/:*?"<>|\s]/g, '') + '_' + ($('dt-month').value || '').replace('-', '') + '.pdf');
+        });
+      });
+    }).catch(function (e) { alert(e && e.message ? e.message : e); })
+      .then(function () { btn.disabled = false; zoom = oldZoom; if (data) renderDetail(); });
   }
 
   function exportReport(kind) {
@@ -1461,7 +1673,12 @@ geotab.addin.didcomTemp = function () {
     $('dt-save-pdf').onclick = function () { exportReport('pdf'); };
     var rz = null;
     window.addEventListener('resize', function () { clearTimeout(rz); rz = setTimeout(function () { if (sizeMode === 'full') placeFull(); if (data) renderDetail(); }, 150); });
-    $('dt-hours').onchange = function () { zoom = null; refresh(); };
+    $('dt-hours').onchange = function () { updatePeriodUi(); zoom = null; refresh(); };
+    $('dt-date').onchange = $('dt-month').onchange = function () { if (!this.value) return; updatePeriodUi(); zoom = null; refresh(); };
+    $('dt-prev').onclick = function () { stepPeriod(-1); };
+    $('dt-next').onclick = function () { stepPeriod(1); };
+    $('dt-month-report').onclick = exportMonthly;
+    updatePeriodUi();
     $('dt-auto').onchange = schedule;
     $('dt-filter').oninput = function () { if (data) render(); };
     $('dt-csv').onclick = exportCsv;
