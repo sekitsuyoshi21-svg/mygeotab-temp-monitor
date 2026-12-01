@@ -179,6 +179,12 @@
 #didcomTemp i.dt-door-swatch-none { background: #fff !important; border: 1px dashed #ca8a04 !important; }
 #didcomTemp .dt-legend i.dt-eng-swatch { height: 8px; border-radius: 2px; }
 #didcomTemp .dt-legend i.dt-door-swatch { height: 10px; border: 1px solid rgba(202,138,4,.6); }
+#didcomTemp .dt-eng-tag { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 10px; white-space: nowrap; }
+#didcomTemp .dt-eng-tag.on { background: #fee2e2; color: #b91c1c; font-weight: 700; }
+#didcomTemp .dt-eng-tag.part { background: #ffedd5; color: #c2410c; font-weight: 700; }
+#didcomTemp .dt-eng-tag.off { background: #fff; color: #64748b; border: 1px solid #cbd5e1; padding: 0 7px; }
+#didcomTemp .dt-eng-tag.none { color: var(--muted); padding: 0; }
+#didcomTemp tr.dt-ev-off td { color: #64748b; }
 #didcomTemp .dt-door-tag { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 10px; background: #fef3c7; color: #92400e; }
 #didcomTemp fieldset label.dt-inline { flex-direction: row; align-items: center; gap: 6px; margin-top: 8px; color: var(--text); }
 #didcomTemp .dt-stats div { background: #f9fafb; border-radius: 6px; padding: 6px 10px; }
