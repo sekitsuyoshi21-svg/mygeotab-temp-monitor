@@ -107,6 +107,10 @@
 #didcomTemp .dt-tip b.dt-est-val { font-style: italic; }
 #didcomTemp .dt-tip-place { margin-top: 3px; padding-top: 4px; border-top: 1px dashed var(--line); white-space: nowrap; }
 #didcomTemp .dt-tip-place-label { color: var(--muted); margin-right: 8px; }
+#didcomTemp .dt-tip-center { display: inline-block; padding: 0 6px; border-radius: 4px; background: #334155; color: #fff; font-size: 12px; font-weight: 700; }
+#didcomTemp .dt-tip-zone { display: inline-block; padding: 0 6px; border-radius: 4px; border: 1px solid #94a3b8; color: #334155; font-size: 12px; font-weight: 700; }
+#didcomTemp .dt-legend .dt-center-leg { color: #334155; font-weight: 600; }
+#didcomTemp .dt-legend .dt-center-leg small { font-weight: 400; color: var(--muted); }
 #didcomTemp .dt-tip-stop { margin-top: 2px; }
 #didcomTemp .dt-stop-temps { margin-top: 1px; }
 #didcomTemp .dt-stop-chg { font-weight: 700; }

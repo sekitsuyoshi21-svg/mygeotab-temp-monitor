@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.12.2';
+  var VERSION = '0.13.0';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -429,7 +429,8 @@ geotab.addin.didcomTemp = function () {
     var H = forceW ? 300 : sizeMode === 'full' ? Math.max(300, Math.round(visibleHeight() - fullReserve()))
       : sizeMode === 'small' ? 190 : 300;
     var W = forceW || Math.max(360, Math.round(chart.clientWidth || 800)), bigY = !forceW && sizeMode === 'full', L = bigY ? 58 : 44, R = 12, T = 12;
-    var engine = engineIntervals(v.id), E = engine ? 16 : 0, B = 44 + E;   // エンジンの帯は時間軸のすぐ上に別の段で表示
+    var engine = engineIntervals(v.id), E = engine ? 16 : 0;   // エンジンの帯は時間軸のすぐ上に別の段で表示
+    var center = centerFor(v.id), C = center ? 16 : 0, B = 44 + E + C;   // センターの帯はエンジンの段のすぐ上
     var dmin = Math.min.apply(null, scaleVals), dmax = Math.max.apply(null, scaleVals), lo, hi;
     if (zoom) { var pad = Math.max(0.5, (dmax - dmin) * 0.1); lo = dmin - pad; hi = dmax + pad; }   // 拡大中はデータに合わせる
     else { lo = Math.min(dmin, settings.min) - 2; hi = Math.max(dmax, settings.max) + 2; }          // 全体表示はしきい値も含める
@@ -467,9 +468,32 @@ geotab.addin.didcomTemp = function () {
     var STEPS = [5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, HR, 2 * HR, 3 * HR, 4 * HR, 6 * HR, 12 * HR, 24 * HR, 48 * HR];
     var maxTicks = Math.max(2, Math.floor(PW / 80)), step = STEPS[STEPS.length - 1];
     for (var si = 0; si < STEPS.length; si++) { if ((t1 - t0) / STEPS[si] <= maxTicks) { step = STEPS[si]; break; } }
-    var axisY = H - B + E, engMs = 0, engVis = [];
+    var axisY = H - B + E + C, engMs = 0, engVis = [], ctrVis = [];
+    if (center) {   // センターの段：センターにいた時間を濃い灰色の帯で表示し、帯の中に「センター」、前後に「帰着」「出発」の時刻
+      var cy = H - B + 3, ch = C - 4, cLabels = [];
+      svg += '<text x="' + (L - 4) + '" y="' + (cy + ch - 2) + '" font-size="9" text-anchor="end" fill="' + CENTER_COLOR + '">センター</text>' +
+        '<rect x="' + L + '" y="' + cy + '" width="' + PW + '" height="' + ch + '" fill="#f1f5f9" rx="2"/>';
+      center.iv.forEach(function (iv) {
+        var s0 = Math.max(+iv.start, t0), s1 = Math.min(+iv.end, t1); if (s1 <= s0) return;
+        ctrVis.push(iv);
+        var x0 = x(s0), w = Math.max(1.5, x(s1) - x0);
+        svg += '<rect class="dt-ctr" x="' + x0.toFixed(1) + '" y="' + cy + '" width="' + w.toFixed(1) + '" height="' + ch + '" fill="' + CENTER_COLOR + '" rx="2"/>';
+        if (w >= 52) svg += '<text x="' + (x0 + w / 2).toFixed(1) + '" y="' + (cy + ch - 3) + '" font-size="9" font-weight="700" text-anchor="middle" fill="#fff">センター</text>';
+        if (+iv.start > t0) cLabels.push({ x: x0 - 3, anchor: 'end', text: '帰着 ' + fmtHM(new Date(+iv.start)) });
+        if (!iv.ongoing && +iv.end < t1) cLabels.push({ x: x0 + w + 3, anchor: 'start', text: '出発 ' + fmtHM(new Date(+iv.end)) });
+      });
+      // 時刻の文字は重ならないものだけ表示
+      var used = [];
+      cLabels.forEach(function (lb) {
+        var a = lb.anchor === 'end' ? lb.x - 50 : lb.x, b = a + 50;
+        if (a < L || b > W - R || used.some(function (u) { return a < u[1] && b > u[0]; })) return;
+        if (ctrVis.some(function (iv) { var p0 = x(Math.max(+iv.start, t0)), p1 = x(Math.min(+iv.end, t1)); return a < p1 - 1 && b > p0 + 1; })) return;
+        used.push([a, b]);
+        svg += '<text x="' + lb.x.toFixed(1) + '" y="' + (cy + ch - 3) + '" font-size="9" font-weight="600" text-anchor="' + lb.anchor + '" fill="' + CENTER_COLOR + '">' + lb.text + '</text>';
+      });
+    }
     if (engine) {   // エンジンの段：OFFは薄い灰色、ONは緑
-      var ey = H - B + 3, eh = E - 6;
+      var ey = H - B + C + 3, eh = E - 6;
       svg += '<text x="' + (L - 4) + '" y="' + (ey + eh - 1) + '" font-size="9" text-anchor="end" fill="#374151">エンジン</text>' +
         '<rect x="' + L + '" y="' + ey + '" width="' + PW + '" height="' + eh + '" fill="#e5e7eb" rx="2"/>';
       engine.forEach(function (iv) {
@@ -531,13 +555,17 @@ geotab.addin.didcomTemp = function () {
       (!forceW && sizeMode === 'full' ? '<div class="dt-chart-tools">' +
         '<button type="button" data-size="small" title="グラフを小さく表示">' + ICON_SHRINK + '小さく表示</button>' +
         '<button type="button" data-size="normal" title="標準の大きさに戻す（Esc）">' + ICON_SHRINK + '標準に戻す</button></div>' : '');
-    chartCtx = { W: W, H: H, L: L, R: R, T: T, B: B, t0: t0, t1: t1, x: x, y: y, lines: lines, doors: doors, engine: engine };
+    chartCtx = { W: W, H: H, L: L, R: R, T: T, B: B, t0: t0, t1: t1, x: x, y: y, lines: lines, doors: doors, engine: engine, center: center };
+    var cAddr = center ? addressFor({ lat: center.lat, lon: center.lon }, true) : null;
     $('dt-legend').innerHTML = lines.map(function (ln) { return '<span><i style="background:' + ln.c + '"></i>' + esc(sensorLabel(ln.d.name)) + '</span>'; }).join('') +
       '<span><i class="dt-th-swatch"></i>しきい値</span>' +
       (outShown ? '<span><i class="dt-out-swatch" style="background:#dc2626"></i>範囲外（危険）</span>' : '') +
       (hasDoor() ? (doorData(v.id) ? '<span><i class="dt-door-swatch" style="background:' + DOOR_COLOR + '"></i>ドア開</span>'
         : '<span class="dt-door-none" title="' + DOOR_NONE_NOTE + '"><i class="dt-door-swatch dt-door-swatch-none"></i>ドア：センサーのデータなし（未接続の可能性）</span>') : '') +
       (engine ? '<span><i class="dt-eng-swatch" style="background:' + ENGINE_ON + '"></i>エンジンON</span>' : '') +
+      (center ? '<span class="dt-center-leg" title="' + (center.estimated ? '停車時間が一番長い場所（半径300m）をセンターと推定しています。MyGeotabでセンターをゾーン登録すると名前で表示されます' : 'MyGeotabのゾーン「' + esc(center.name) + '」') + '">' +
+        '<i class="dt-eng-swatch" style="background:' + CENTER_COLOR + '"></i>' + esc(centerLabel(center)) +
+        (cAddr ? ' <small>' + esc(cAddr) + '</small>' : '') + '</span>' : '') +
       (markersShown ? '<span><i class="dt-dot"></i>計測点</span>' : '') +
       (riseShown ? '<span><i class="dt-rise-swatch" style="background:' + RISE_COLOR + '"></i>急上昇（+' + settings.riseRate + '℃/時以上）</span>' : '') +
       '<span class="dt-hint">' +
@@ -577,6 +605,7 @@ geotab.addin.didcomTemp = function () {
       .concat(!hasDoor() ? [] : doorData(v.id) ? [['ドア開 回数', doorsVis.length + '回'], ['ドア開 合計', doorMs ? fmtDur(doorMs) : 'なし']]
         : [['ドア開', '<span class="dt-muted">センサーのデータなし</span>']])
       .concat(engine ? [['エンジンON 合計', engMs ? fmtDur(engMs) : 'なし']] : [])
+      .concat(center ? [centerStat(center, t0, t1)] : [])
       .map(function (p) { return '<div' + (p[2] ? ' class="dt-est"' : p[3] ? ' class="dt-rise"' : '') + '><span>' + p[0] + '</span><strong>' + p[1] + '</strong></div>'; }).join('') +
       (estimated && est.length ? '<p class="dt-est-note">※ 表示範囲内に計測点がないため、最低・最高・平均は範囲の前後の計測値を直線で結んで推定した値です。</p>'
         : estimated ? '<p class="dt-est-note">※ 表示範囲内に計測点がなく、前後の計測値も離れすぎているため推定できません。</p>' : '');
@@ -725,13 +754,19 @@ geotab.addin.didcomTemp = function () {
     if (data.logs[devId] || logsLoading[devId]) return;
     if (demo) { data.logs[devId] = demoLogs(devId); return; }
     var d = data; logsLoading[devId] = true;
-    call('Get', { typeName: 'LogRecord', search: { deviceSearch: { id: devId }, fromDate: d.from.toISOString(), toDate: d.to.toISOString() }, resultsLimit: 100000 })
+    // 期間開始の時点でどこにいたか（センターにいたか）が分かるよう12時間前から
+    call('Get', { typeName: 'LogRecord', search: { deviceSearch: { id: devId }, fromDate: new Date(+d.from - 12 * 3600e3).toISOString(), toDate: d.to.toISOString() }, resultsLimit: 100000 })
       .then(function (list) {
         d.logs[devId] = (list || []).filter(function (r) { return r.latitude || r.longitude; })
           .map(function (r) { return { t: +new Date(r.dateTime), lat: r.latitude, lon: r.longitude, spd: r.speed || 0 }; })
           .sort(function (a, b) { return a.t - b.t; });
       }, function () { d.logs[devId] = []; })
-      .then(function () { logsLoading[devId] = false; if (lastHoverEv && d === data) onHover(lastHoverEv); });
+      .then(function () {
+        logsLoading[devId] = false;
+        if (d !== data) return;
+        if (selectedId === devId) renderDetail();   // センターの段を描くため
+        if (lastHoverEv) onHover(lastHoverEv);
+      });
   }
 
   // ---------- エンジンのON/OFF（GOデバイスのイグニッション） ----------
@@ -782,6 +817,112 @@ geotab.addin.didcomTemp = function () {
     var p = lo > 0 ? a[lo - 1] : null, n = lo < a.length ? a[lo] : null;
     if (n && n.t - t <= 10 * 60000 && (!p || n.t - t < t - p.t)) return n;
     return p && t - p.t <= 12 * 3600e3 ? p : null;
+  }
+
+  // ---------- センター（出発・帰着する拠点） ----------
+  // 1) MyGeotab のゾーンのうち、この車両が一番長く停車しているもの（種類「事業所」や名前に「センター」「営業所」などを含むゾーンを優先）
+  // 2) ゾーンが無ければ、停車時間が一番長い場所（半径300m）を「センター（推定）」とする
+  var zones = null, zonesLoading = false, CENTER_COLOR = '#334155', CENTER_R = 300;
+  var CENTER_WORD = /センター|営業所|事業所|倉庫|物流|拠点|本社|支店|デポ|車庫|depot|center|centre|office|warehouse|yard/i;
+  function ensureZones() {
+    if (zones || zonesLoading) return;
+    if (demo) { zones = demoZones(); return; }
+    zonesLoading = true;
+    call('Get', { typeName: 'Zone', resultsLimit: 20000 }).then(function (list) {
+      zones = (list || []).filter(function (z) { return z.points && z.points.length >= 3; }).map(function (z) {
+        var types = (z.zoneTypes || []).map(function (t) { return typeof t === 'string' ? t : t && t.id; });
+        var xs = z.points.map(function (p) { return p.x; }), ys = z.points.map(function (p) { return p.y; });
+        return { name: z.name || '', pts: z.points, office: types.indexOf('ZoneTypeOfficeId') >= 0 || CENTER_WORD.test(z.name || ''),
+          box: [Math.min.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, xs), Math.max.apply(null, ys)] };
+      });
+    }, function () { zones = []; }).then(function () {
+      zonesLoading = false; if (data) { data.center = {}; if (selectedId) renderDetail(); }
+    });
+  }
+  function inPoly(z, lon, lat) {
+    if (lon < z.box[0] || lon > z.box[2] || lat < z.box[1] || lat > z.box[3]) return false;
+    var p = z.pts, inside = false;
+    for (var i = 0, j = p.length - 1; i < p.length; j = i++) {
+      if ((p[i].y > lat) !== (p[j].y > lat) && lon < (p[j].x - p[i].x) * (lat - p[i].y) / (p[j].y - p[i].y) + p[i].x) inside = !inside;
+    }
+    return inside;
+  }
+  function zoneAt(pos) {
+    if (!zones || !pos) return null;
+    for (var i = 0; i < zones.length; i++) if (inPoly(zones[i], pos.lon, pos.lat)) return zones[i];
+    return null;
+  }
+  function distM(a, b) {
+    var k = Math.PI / 180, dx = (a.lon - b.lon) * k * Math.cos((a.lat + b.lat) / 2 * k), dy = (a.lat - b.lat) * k;
+    return Math.sqrt(dx * dx + dy * dy) * 6371000;
+  }
+  // 車両のセンター { name, lat, lon, zone, estimated, iv:[{start,end,ongoing}] }。読み込み中は undefined、見つからなければ null
+  function centerFor(devId) {
+    var a = data && data.logs && data.logs[devId];
+    ensureZones();
+    if (!a || !zones) return undefined;
+    data.center = data.center || {};
+    if (data.center[devId] !== undefined) return data.center[devId];
+    // 停車点ごとの停車時間（次の記録まで）
+    var stops = [];
+    a.forEach(function (p, i) {
+      if (p.spd > 3) return;
+      var dur = (i + 1 < a.length ? a[i + 1].t : +data.to) - p.t;
+      if (dur > 0) stops.push({ p: p, dur: dur });
+    });
+    var c = null;
+    // 1) ゾーン
+    var score = new Map();
+    stops.forEach(function (s) { var z = zoneAt(s.p); if (z) score.set(z, (score.get(z) || 0) + s.dur); });
+    var bestZ = null, bestS = 0;
+    score.forEach(function (v, z) { var sc = v * (z.office ? 3 : 1); if (sc > bestS) { bestS = sc; bestZ = z; } });
+    if (bestZ && score.get(bestZ) >= 60 * 60000) {
+      c = { name: bestZ.name, zone: bestZ, inside: function (p) { return inPoly(bestZ, p.lon, p.lat); } };
+      var mid = stops.filter(function (s) { return zoneAt(s.p) === bestZ; })[0].p; c.lat = mid.lat; c.lon = mid.lon;
+    } else {
+      // 2) 停車時間が一番長い場所（半径300m）
+      var groups = [];
+      stops.forEach(function (s) {
+        var g = groups.filter(function (g) { return distM(g, s.p) <= CENTER_R; })[0];
+        if (g) { g.dur += s.dur; } else groups.push({ lat: s.p.lat, lon: s.p.lon, dur: s.dur });
+      });
+      groups.sort(function (x, y) { return y.dur - x.dur; });
+      if (groups[0] && groups[0].dur >= 2 * 3600e3) {
+        var g0 = groups[0];
+        c = { name: '', estimated: true, lat: g0.lat, lon: g0.lon, inside: function (p) { return distM(g0, p) <= CENTER_R; } };
+      }
+    }
+    if (c) {   // センターにいた区間（センター内の最初の記録〜センター外の最初の記録）
+      var iv = [], cur = null;
+      a.forEach(function (p) {
+        var inC = c.inside(p);
+        if (inC && !cur) cur = { start: p.t };
+        else if (!inC && cur) { cur.end = p.t; iv.push(cur); cur = null; }
+      });
+      if (cur) { cur.end = +data.to; cur.ongoing = true; iv.push(cur); }
+      c.iv = iv;
+    }
+    return (data.center[devId] = c);
+  }
+  // 統計：表示範囲内で最後にセンターを出発した時刻と、次に帰着した時刻
+  function centerStat(c, t0, t1) {
+    var iv = c.iv, dep = null, ret = null;
+    for (var i = 0; i < iv.length; i++) {
+      if (!iv[i].ongoing && +iv[i].end >= t0 && +iv[i].end <= t1) { dep = +iv[i].end; ret = iv[i + 1] ? +iv[i + 1].start : null; }
+    }
+    if (dep == null) {
+      var now = iv.some(function (x) { return x.ongoing && +x.start <= t1; });
+      return ['センター 出発→帰着', '<span class="dt-muted">' + (now ? 'センターに停車中' : '範囲内の出発なし') + '</span>'];
+    }
+    var f = function (ms) { return fmtHM(new Date(ms)); };
+    return ['センター 出発→帰着', f(dep) + ' → ' + (ret != null ? f(ret) + ' <small class="dt-muted">' + fmtDur(ret - dep) + '</small>' : '<span class="dt-muted">運行中</span>')];
+  }
+  function centerLabel(c) { return c.estimated ? 'センター（推定）' : 'センター：' + c.name; }
+  // デモ用のゾーン：名古屋だけ「名古屋センター」をゾーン登録済み、ほかは推定
+  function demoZones() {
+    var c = DEMO_CITIES['名古屋'], lat = c[0] + DEMO_DEPOT[0], lon = c[1] + DEMO_DEPOT[1], d = 0.002;
+    var pts = [{ x: lon - d, y: lat - d }, { x: lon + d, y: lat - d }, { x: lon + d, y: lat + d }, { x: lon - d, y: lat + d }];
+    return [{ name: '名古屋センター', pts: pts, office: true, box: [lon - d, lat - d, lon + d, lat + d] }];
   }
 
   function cleanAddr(s) { return String(s || '').replace(/,?\s*(Japan|日本)\s*$/i, '').replace(/〒?\s*\d{3}-\d{4}\s*/, '').trim(); }
@@ -850,7 +991,7 @@ geotab.addin.didcomTemp = function () {
       (chg.length ? '<div class="dt-stop-temps"><span class="dt-tip-place-label">停車中の変化</span>' + chg.join('　') + '</div>' : '') + '</div>';
   }
   // 住所（キャッシュ済みなら文字列、取得中なら null）
-  function addressFor(pos) {
+  function addressFor(pos, forDetail) {
     var key = pos.lat.toFixed(4) + ',' + pos.lon.toFixed(4);
     if (addrCache[key] !== undefined) return addrCache[key];
     if (demo) return (addrCache[key] = demoAddress(pos));
@@ -860,7 +1001,11 @@ geotab.addin.didcomTemp = function () {
         var a = r && r[0];
         addrCache[key] = fullFromResult(a) || shortFromResult(a);   // 吹き出しでは番地まで表示
       }, function () { addrCache[key] = ''; })
-        .then(function () { delete addrPending[key]; if (lastHoverEv) onHover(lastHoverEv); });
+        .then(function () {
+          delete addrPending[key];
+          if (forDetail && data && selectedId) renderDetail();   // 凡例のセンターの住所
+          if (lastHoverEv) onHover(lastHoverEv);
+        });
     }
     return null;
   }
@@ -870,8 +1015,11 @@ geotab.addin.didcomTemp = function () {
     if (pos === undefined) body = '<span class="dt-muted">取得中…</span>';
     else if (!pos) body = '<span class="dt-muted">位置データなし</span>';
     else {
-      var ad = addressFor(pos);
-      body = (ad === null ? '<span class="dt-muted">住所を取得中…</span>' : esc(ad || (pos.lat.toFixed(5) + ', ' + pos.lon.toFixed(5)))) +
+      var ad = addressFor(pos), ctr = centerFor(selectedId), zn = zoneAt(pos);
+      // センターにいる時は「センター」、ほかのゾーン（納品先など）内ならゾーン名を先頭に表示
+      body = (ctr && ctr.inside(pos) ? '<b class="dt-tip-center">' + esc(ctr.estimated ? 'センター（推定）' : ctr.name || 'センター') + '</b> '
+          : zn ? '<b class="dt-tip-zone">' + esc(zn.name) + '</b> ' : '') +
+        (ad === null ? '<span class="dt-muted">住所を取得中…</span>' : esc(ad || (pos.lat.toFixed(5) + ', ' + pos.lon.toFixed(5)))) +
         ' <span class="dt-muted">（' + (pos.spd > 3 ? '走行中 ' + Math.round(pos.spd) + 'km/h' : '停車中') + '）</span>' +
         (Math.abs(pos.t - t) > 30 * 60000 ? ' <span class="dt-muted">' + fmtT(new Date(pos.t)) + ' 時点の位置</span>' : '');
       var st = stopAt(selectedId, pos); if (st) body += stopRow(st);
@@ -885,6 +1033,7 @@ geotab.addin.didcomTemp = function () {
     '大阪': [34.693, 135.502, '大阪府大阪市', ['北区', '此花区', '住之江区', '西淀川区', '中央区']],
     '福岡': [33.590, 130.402, '福岡県福岡市', ['博多区', '東区', '中央区', '南区', '西区']],
     '札幌': [43.062, 141.354, '北海道札幌市', ['中央区', '白石区', '東区', '北区', '豊平区']] };
+  var DEMO_DEPOT = [-0.065, -0.02];   // デモのセンター（各都市の中心からの位置のずれ）
   function demoCity(devId) {
     var v = data.vehicles.filter(function (x) { return x.id === devId; })[0], key = v ? v.name.slice(0, 2) : '名古屋';
     return DEMO_CITIES[key] || DEMO_CITIES['名古屋'];
@@ -894,6 +1043,10 @@ geotab.addin.didcomTemp = function () {
     for (var t = +data.from; t <= +data.to; t += 10 * 60000) {
       var h = (new Date(t + 9 * 3600e3).getUTCHours()), driving = h >= 6 && h < 19;
       var prev = out[out.length - 1], stop = !driving || (Math.floor(t / 600000) + seed) % 12 < 2;   // 日中も2時間ごとに20分の納品停車
+      if (!driving) {   // 夜間はセンターに戻って停車
+        if (!(prev && prev.depot)) out.push({ t: t, lat: c[0] + DEMO_DEPOT[0], lon: c[1] + DEMO_DEPOT[1], spd: 0, depot: true });
+        continue;
+      }
       if (stop && prev && prev.spd === 0) continue;   // 停車中は記録しない
       if (stop && prev) { out.push({ t: t, lat: prev.lat, lon: prev.lon, spd: 0 }); continue; }
       var k = (t / 3600e3 + seed) * 0.35;
