@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.13.1';
+  var VERSION = '0.13.2';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -133,6 +133,10 @@ geotab.addin.didcomTemp = function () {
       doorDiags.forEach(function (d) {
         calls.push(['Get', { typeName: 'StatusData', search: { diagnosticSearch: { id: d.id }, fromDate: from.toISOString(), toDate: now.toISOString() }, resultsLimit: 50000 }]);
       });
+      // エンジン（イグニッション）を全車両分まとめて取得：一覧の状態（エンジンOFF）とグラフのエンジンの段に使う。失敗しても動作は続ける
+      var IGN_LIMIT = 50000;
+      var ignP = call('Get', { typeName: 'StatusData', search: { diagnosticSearch: { id: 'DiagnosticIgnitionId' },
+        fromDate: new Date(+from - 24 * 3600e3).toISOString(), toDate: now.toISOString() }, resultsLimit: IGN_LIMIT }).then(null, function () { return null; });
       return multi(calls).then(function (r) {
         var devices = r[0], series = {}, door = {};
         function collect(target, list, diagId) {
@@ -149,8 +153,18 @@ geotab.addin.didcomTemp = function () {
         });
         var vehicles = devices.filter(function (dv) { return series[dv.id]; })
           .map(function (dv) { return { id: dv.id, name: dv.name, groups: (dv.groups || []).map(function (g) { return g.id; }) }; });
-        return groupsP.then(function (groups) {
-          return { vehicles: vehicles, groups: groups || [], diagnostics: settings.diagnostics, series: series, door: door, doorDiags: doorDiags, from: from, to: now };
+        return Promise.all([groupsP, ignP]).then(function (res) {
+          var groups = res[0], ignList = res[1], ign = {};
+          // 上限に達した（一部しか取れていない）場合は使わず、車両選択時の個別読み込みに任せる
+          if (ignList && ignList.length < IGN_LIMIT) {
+            vehicles.forEach(function (v) { ign[v.id] = []; });
+            ignList.forEach(function (s) {
+              var dev = s.device && s.device.id; if (!ign[dev] || typeof s.data !== 'number') return;
+              ign[dev].push({ t: +new Date(s.dateTime), v: s.data });
+            });
+            Object.keys(ign).forEach(function (k) { ign[k].sort(function (a, b) { return a.t - b.t; }); });
+          }
+          return { vehicles: vehicles, groups: groups || [], diagnostics: settings.diagnostics, series: series, door: door, doorDiags: doorDiags, from: from, to: now, ign: ign };
         });
       });
     });
@@ -205,7 +219,9 @@ geotab.addin.didcomTemp = function () {
       { id: 'gB', name: 'B食品物流', children: [{ id: 'gOsaka' }, { id: 'gFukuoka' }, { id: 'gSapporo' }] },
       { id: 'gNagoya', name: '名古屋営業所', children: [] }, { id: 'gTokyo', name: '東京営業所', children: [] },
       { id: 'gOsaka', name: '大阪営業所', children: [] }, { id: 'gFukuoka', name: '福岡営業所', children: [] }, { id: 'gSapporo', name: '札幌営業所', children: [] }];
-    return Promise.resolve({ vehicles: vehicles, groups: groups, diagnostics: diags, series: series, door: door, doorDiags: [{ id: 'door1', name: '接点センサー1（ドア）' }], from: new Date(from), to: new Date(now) });
+    return Promise.resolve({ vehicles: vehicles, groups: groups, diagnostics: diags, series: series, door: door, doorDiags: [{ id: 'door1', name: '接点センサー1（ドア）' }], from: new Date(from), to: new Date(now),
+      // 大阪 800 さ 31-08 は1.5時間前にエンジンを切っている（逸脱中だが一覧の状態は「エンジンOFF」）
+      ign: { v5: [{ t: now - 14 * 3600e3, v: 1 }, { t: now - 1.5 * 3600e3, v: 0 }] } });
   }
 
   // ---------- 集計 ----------
@@ -279,10 +295,17 @@ geotab.addin.didcomTemp = function () {
       : (Date.now() - last > settings.staleMinutes * 60000) ? 'stale'
       : latest.some(function (l) { return isOut(l.v); }) ? 'ng'
       : latest.some(function (l) { return isRise(l.r); }) ? 'rise' : 'ok';
+    // エンジンを切っている間の逸脱・急上昇は冷凍機が止まっているためで異常ではない → 「エンジンOFF」として目立たせない
+    if ((status === 'ng' || status === 'rise') && engineOffNow(v.id)) status = 'engoff';
     return { latest: latest, last: last, status: status };
   }
-  var STATUS_TEXT = { ok: '正常', ng: '逸脱', rise: '急上昇', stale: 'データ未受信', none: 'データなし' };
-  var STATUS_ORDER = { ng: 0, rise: 1, stale: 2, ok: 3, none: 4 };
+  // 最新のイグニッション記録がOFFか（記録が無ければ false）
+  function engineOffNow(devId) {
+    var a = data && data.ign && data.ign[devId];
+    return !!(a && a.length && a[a.length - 1].v === 0);
+  }
+  var STATUS_TEXT = { ok: '正常', ng: '逸脱', rise: '急上昇', stale: 'データ未受信', engoff: 'エンジンOFF', none: 'データなし' };
+  var STATUS_ORDER = { ng: 0, rise: 1, stale: 2, engoff: 3, ok: 4, none: 5 };
 
   // ---------- グループ（会社・営業所など）での絞り込み ----------
   var SYSTEM_GROUP = /^Group\w*Id$/;   // 「会社」など MyGeotab の標準グループは一覧に出さない（中の子グループはたどる）

@@ -75,6 +75,7 @@
 #didcomTemp .dt-status.ng { background: var(--ng); }
 #didcomTemp .dt-status.stale { background: #64748b; }
 #didcomTemp .dt-status.none { background: #9ca3af; }
+#didcomTemp .dt-status.engoff { background: #fff; color: #475569; border: 1px solid #cbd5e1; padding: 1px 7px; }
 #didcomTemp .dt-ongoing { color: var(--ng); font-weight: 700; }
 
 #didcomTemp .dt-chart { width: 100%; min-height: 300px; position: relative; touch-action: pan-y; cursor: crosshair; user-select: none; -webkit-user-select: none; }
