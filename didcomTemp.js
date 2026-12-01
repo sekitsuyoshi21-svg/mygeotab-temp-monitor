@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.13.3';
+  var VERSION = '0.13.4';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -541,7 +541,8 @@ geotab.addin.didcomTemp = function () {
     }
     // エンジンOFF中の範囲外は冷凍機が止まっているためで異常ではない → 赤ではなく穏やかな色で描く
     // （イグニッションの記録が無い車両・記録より前の時間は従来どおり赤）
-    var ignArr = engine ? (data.ign[v.id] || []) : [], ign0 = ignArr.length ? ignArr[0].t : Infinity;
+    // 最初の記録がONなら、それより前はOFFだった（長く停めていた車両は期間の最初に記録が無いため）。最初の記録がOFFなら、それより前は不明として赤
+    var ignArr = engine ? (data.ign[v.id] || []) : [], ign0 = !ignArr.length ? Infinity : ignArr[0].v !== 0 ? -Infinity : ignArr[0].t;
     var engOff = function (t) { return !!engine && t >= ign0 && !engine.some(function (iv) { return t >= +iv.start && t < +iv.end; }); };
     var offIv = [];
     if (engine) {
