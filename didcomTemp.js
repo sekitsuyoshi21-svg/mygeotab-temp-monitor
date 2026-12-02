@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.17.3';
+  var VERSION = '0.17.4';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -472,7 +472,7 @@ geotab.addin.didcomTemp = function () {
     renderDetail();
   }
 
-  // 逸脱履歴の表（「ON/OFFでの逸脱」（すべて）／「エンジンON中の逸脱」）
+  // 逸脱履歴の表（「ON/OFFでの逸脱」（すべて）／「ONでの逸脱」（エンジンON中の部分））
   var evView = 'all';
   function vehicleNames() { var n = {}; data.vehicles.forEach(function (v) { n[v.id] = v.name; }); return n; }
   function doorCell(e) {
@@ -498,7 +498,7 @@ geotab.addin.didcomTemp = function () {
     }
     if (evView === 'on') {
       var list = onExcursions(events), tot = list.reduce(function (a, x) { return a + x.dur; }, 0);
-      $('dt-events-head').innerHTML = '<tr><th>車両</th><th>センサー</th><th>開始（エンジンON中）</th><th>終了</th><th>継続時間</th><th>最高/最低</th><th>元の逸脱</th><th>ドア開</th></tr>';
+      $('dt-events-head').innerHTML = '<tr><th>車両</th><th>センサー</th><th>逸脱の開始</th><th>逸脱の終了</th><th>継続時間</th><th>最高/最低</th><th>元の逸脱</th><th>ドア開</th></tr>';
       $('dt-ev-sum').innerHTML = list.length ? '<b>' + list.length + '件</b>　合計 <b class="ng">' + fmtDur(tot) + '</b>' : '';
       $('dt-events').innerHTML = list.map(function (x) {
         var e = x.ev;
@@ -1433,7 +1433,7 @@ geotab.addin.didcomTemp = function () {
       return dl(rc, '基準到達後の温度逸脱');
     }
     if (evView === 'on') {   // 「エンジンON中の逸脱」を表示中はその一覧を出力
-      var on = [['車両', 'センサー', '開始（エンジンON中）', '終了', '継続時間(分)', '最高/最低(℃)', '下限(℃)', '上限(℃)', '元の逸脱 開始', '元の逸脱 終了', '元の逸脱 継続時間(分)', 'ドア開'].map(q).join(',')];
+      var on = [['車両', 'センサー', '逸脱の開始', '逸脱の終了', '継続時間(分)', '最高/最低(℃)', '下限(℃)', '上限(℃)', '元の逸脱 開始', '元の逸脱 終了', '元の逸脱 継続時間(分)', 'ドア開'].map(q).join(',')];
       onExcursions(data.events).forEach(function (x) {
         var e = x.ev;
         on.push([names[e.devId], sensorLabel(e.diag.name), fmtFull(new Date(x.s)), x.ongoing ? '継続中' : fmtFull(new Date(x.e)), Math.round(x.dur / 60000),
@@ -1751,7 +1751,7 @@ geotab.addin.didcomTemp = function () {
         // エンジンON中の温度逸脱（逸脱のうちエンジンONの部分だけ。1ページ22件）
         if (eng) {
           var ons = onExcursions(evs), onTot = ons.reduce(function (a, x) { return a + x.dur; }, 0);
-          var ocols = [['No.', 0], ['センサー', 40], ['開始（エンジンON中）', 140], ['終了', 300], ['継続時間', 460], ['最高/最低', 570], ['元の逸脱（開始〜終了・継続時間）', 670], ['ドア開', 960]];
+          var ocols = [['No.', 0], ['センサー', 40], ['逸脱の開始', 140], ['逸脱の終了', 300], ['継続時間', 460], ['最高/最低', 570], ['元の逸脱（開始〜終了・継続時間）', 670], ['ドア開', 960]];
           var orows = ons.map(function (x, i) {
             var e = x.ev;
             return { cells: [i + 1, sensorLabel(e.diag.name), fmtFull(new Date(x.s)), x.ongoing ? '継続中' : fmtFull(new Date(x.e)), { t: fmtDur(x.dur), color: '#b91c1c', bold: true },

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>温度モニター</title>
-  <link rel="stylesheet" href="didcomTemp.css?v=0.17.3">
+  <link rel="stylesheet" href="didcomTemp.css?v=0.17.4">
 </head>
 <body>
 <div id="didcomTemp">
@@ -99,7 +99,7 @@
       <h2>温度逸脱履歴</h2>
       <span class="dt-seg" role="tablist">
         <button type="button" id="dt-ev-all" class="on" role="tab">ON/OFFでの逸脱</button>
-        <button type="button" id="dt-ev-on" role="tab" title="逸脱のうち、エンジンONの時間だけを取り出して表示（冷凍機の異常の可能性がある時間）">エンジンON中の逸脱</button>
+        <button type="button" id="dt-ev-on" role="tab" title="逸脱のうち、エンジンONの時間だけを取り出して表示（冷凍機の異常の可能性がある時間）">ONでの逸脱</button>
         <button type="button" id="dt-ev-reach" role="tab" title="エンジンONの後、温度が一度基準の範囲内に入ってから、エンジンOFFまでの間に範囲外へ出た日時（立ち上がりの冷却中は含めない）">基準到達後の逸脱</button>
       </span>
       <span id="dt-ev-sum" class="dt-ev-sum"></span>
@@ -172,6 +172,6 @@
     </div>
   </div>
 </div>
-<script src="didcomTemp.js?v=0.17.3"></script>
+<script src="didcomTemp.js?v=0.17.4"></script>
 </body>
 </html>
