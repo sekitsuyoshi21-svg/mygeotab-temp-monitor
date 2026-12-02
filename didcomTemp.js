@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.17.4';
+  var VERSION = '0.17.5';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -313,14 +313,22 @@ geotab.addin.didcomTemp = function () {
     var ign = data.ign[devId];
     return ign && ign.length && ign[0].v === 0 ? [{ start: -Infinity, end: ign[0].t }].concat(eng) : eng;
   }
-  // 逸脱のうちエンジンONの部分だけを取り出す（1分未満は除く）。古い順
+  // 逸脱のうちエンジンONの部分だけを取り出す。配送先などでの45分未満のエンジン停止ははさんでも1件につなげる
+  // （終了は基準内に戻った時刻、またはエンジンOFFが45分以上続く前の最後のOFF）。1分未満は除く。古い順
+  var ON_JOIN = 45 * 60000;
   function onExcursions(events) {
     var out = [];
     events.forEach(function (e) {
       var eng = engineOnIntervals(e.devId); if (!eng) return;
       var a = +e.start, b = +(e.end || e.lastT), arr = (data.series[e.devId] || {})[e.diag.id] || [];
+      var parts = [];
       eng.forEach(function (g) {
-        var s = Math.max(a, +g.start), t = Math.min(b, +g.end); if (t - s < 60000) return;
+        var s = Math.max(a, +g.start), t = Math.min(b, +g.end); if (t <= s) return;
+        var last = parts[parts.length - 1];
+        if (last && s - last.t < ON_JOIN) { last.t = t; last.g = g; } else parts.push({ s: s, t: t, g: g });
+      });
+      parts.forEach(function (pt) {
+        var s = pt.s, t = pt.t, g = pt.g; if (t - s < 60000) return;
         // その間の最高/最低（基準の中央から一番離れた値）。区間の両端の値も含める
         var mid = (settings.min + settings.max) / 2, peak = null;
         [valAt(arr, s), valAt(arr, t)].concat(arr.filter(function (p) { return +p.t >= s && +p.t <= t; }).map(function (p) { return p.v; }))
