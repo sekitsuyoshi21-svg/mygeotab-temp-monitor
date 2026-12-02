@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.17.1';
+  var VERSION = '0.17.2';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -1079,7 +1079,8 @@ geotab.addin.didcomTemp = function () {
   // 1) 10分未満のセンター外（GPSのぶれ・敷地まわりの移動）はつなげる
   // 2) エンジンの記録があれば、出発＝センターを出たときのエンジンONの始まり（出発前のエンジン始動）、
   //    帰着＝戻ってからのエンジンONを（45分未満の停止をはさんで）たどった最後のエンジンOFF
-  var CTR_GAP = 10 * 60000, ENG_CHAIN = 45 * 60000;
+  // 3) 15分未満しかセンターにいなかった区間（近くを通っただけ・範囲のふちに一瞬入っただけ）は帰着とみなさない（今いる区間は残す）
+  var CTR_GAP = 10 * 60000, CTR_MIN_STAY = 15 * 60000, ENG_CHAIN = 45 * 60000;
   function centerIv(c, devId) {
     var iv = [];
     c.iv.forEach(function (x) {
@@ -1087,6 +1088,7 @@ geotab.addin.didcomTemp = function () {
       if (last && +x.start - last.end < CTR_GAP) { last.end = +x.end; last.ongoing = !!x.ongoing; }
       else iv.push({ start: +x.start, end: +x.end, ongoing: !!x.ongoing });
     });
+    iv = iv.filter(function (x) { return x.ongoing || x.end - x.start >= CTR_MIN_STAY; });
     var eng = engineIntervals(devId);
     if (!eng || !eng.length) return iv;
     var at = function (t) { return eng.filter(function (g) { return +g.start <= t && +g.end > t; })[0]; };
