@@ -199,6 +199,7 @@
 #didcomTemp .dt-stats div { background: #f9fafb; border-radius: 6px; padding: 6px 10px; }
 #didcomTemp .dt-stats span { display: block; font-size: 11px; color: var(--muted); }
 #didcomTemp .dt-stats strong { font-variant-numeric: tabular-nums; }
+#didcomTemp .dt-stats small.dt-sub { display: inline-block; white-space: nowrap; }   /* 「全体 19時間6分」などを途中で折り返さない */
 
 #didcomTemp .dt-modal { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 1000; }
 #didcomTemp .dt-modal[hidden] { display: none; }

@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.17.0';
+  var VERSION = '0.17.1';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -609,7 +609,7 @@ geotab.addin.didcomTemp = function () {
       var cy = H - B + 3, ch = C - 4, cLabels = [];
       svg += '<text x="' + (L - 4) + '" y="' + (cy + ch - 2) + '" font-size="9" text-anchor="end" fill="' + CENTER_COLOR + '">センター</text>' +
         '<rect x="' + L + '" y="' + cy + '" width="' + PW + '" height="' + ch + '" fill="#f1f5f9" rx="2"/>';
-      center.iv.forEach(function (iv) {
+      centerIv(center, v.id).forEach(function (iv) {
         var s0 = Math.max(+iv.start, t0), s1 = Math.min(+iv.end, t1); if (s1 <= s0) return;
         ctrVis.push(iv);
         var x0 = x(s0), w = Math.max(1.5, x(s1) - x0);
@@ -752,9 +752,11 @@ geotab.addin.didcomTemp = function () {
       var s = Math.max(+e.start, t0), en = Math.min(+(e.end || e.lastT), t1);
       return a + engine.reduce(function (b, g) { return b + Math.max(0, Math.min(en, +g.end) - Math.max(s, +g.start)); }, 0);
     }, 0);
+    // エンジンがある車両は「基準到達後の逸脱」：エンジンONで一度基準内に冷えた後、エンジンOFFまでに基準を外れた時間（表示範囲内）
+    var reachMs = !engine ? null : reachExcursions([v.id]).reduce(function (a, x) { return a + Math.max(0, Math.min(x.end, t1) - Math.max(x.start, t0)); }, 0);
     var exStat = !engine ? ['逸脱時間合計', exMs ? fmtDur(exMs) : 'なし']
-      : ['逸脱時間（エンジンON中）', (exOnMs ? fmtDur(exOnMs) : 'なし') +
-          (exMs ? ' <small class="dt-muted">全体 ' + fmtDur(exMs) + '</small>' : '')];
+      : ['逸脱時間（基準到達後）', (reachMs ? fmtDur(reachMs) : 'なし') +
+          (exMs ? ' <small class="dt-muted dt-sub">全体 ' + fmtDur(exMs) + '</small>' : '')];
     var tempStats;
     if (all.length) {
       tempStats = [['最低', fmtV(Math.min.apply(null, all))], ['最高', fmtV(Math.max.apply(null, all))], ['平均', fmtV(avg)]];
@@ -773,7 +775,7 @@ geotab.addin.didcomTemp = function () {
       .concat(!hasDoor() ? [] : doorData(v.id) ? [['ドア開 回数', doorsVis.length + '回'], ['ドア開 合計', doorMs ? fmtDur(doorMs) : 'なし']]
         : [['ドア開', '<span class="dt-muted">センサーのデータなし</span>']])
       .concat(engine ? [['エンジンON 合計', engMs ? fmtDur(engMs) : 'なし']] : [])
-      .concat(center ? [centerStat(center, t0, t1)] : [])
+      .concat(center ? [centerStat(center, t0, t1, v.id)] : [])
       .map(function (p) { return '<div' + (p[2] ? ' class="dt-est"' : p[3] ? ' class="dt-rise"' : '') + '><span>' + p[0] + '</span><strong>' + p[1] + '</strong></div>'; }).join('') +
       (estimated && est.length ? '<p class="dt-est-note">※ 表示範囲内に計測点がないため、最低・最高・平均は範囲の前後の計測値を直線で結んで推定した値です。</p>'
         : estimated ? '<p class="dt-est-note">※ 表示範囲内に計測点がなく、前後の計測値も離れすぎているため推定できません。</p>' : '');
@@ -1073,9 +1075,42 @@ geotab.addin.didcomTemp = function () {
     }
     return (data.center[devId] = c);
   }
-  // 統計：表示範囲内で最後にセンターを出発した時刻と、次に帰着した時刻
-  function centerStat(c, t0, t1) {
-    var iv = c.iv, dep = null, ret = null;
+  // センターにいた区間を運行に合わせて補正（グラフの帯・統計・日別一覧で共通）
+  // 1) 10分未満のセンター外（GPSのぶれ・敷地まわりの移動）はつなげる
+  // 2) エンジンの記録があれば、出発＝センターを出たときのエンジンONの始まり（出発前のエンジン始動）、
+  //    帰着＝戻ってからのエンジンONを（45分未満の停止をはさんで）たどった最後のエンジンOFF
+  var CTR_GAP = 10 * 60000, ENG_CHAIN = 45 * 60000;
+  function centerIv(c, devId) {
+    var iv = [];
+    c.iv.forEach(function (x) {
+      var last = iv[iv.length - 1];
+      if (last && +x.start - last.end < CTR_GAP) { last.end = +x.end; last.ongoing = !!x.ongoing; }
+      else iv.push({ start: +x.start, end: +x.end, ongoing: !!x.ongoing });
+    });
+    var eng = engineIntervals(devId);
+    if (!eng || !eng.length) return iv;
+    var at = function (t) { return eng.filter(function (g) { return +g.start <= t && +g.end > t; })[0]; };
+    return iv.map(function (x) {
+      var y = { start: x.start, end: x.end, ongoing: x.ongoing };
+      if (!x.ongoing) {   // 出発：センターを出たとき動いていたエンジンONの始まり（センターに着く前から動きっぱなしなら補正しない）
+        var dg = at(x.end);
+        if (dg && +dg.start > x.start) y.end = +dg.start;
+      }
+      // 帰着：着いたときのエンジンON（なければ到着時刻）から、45分未満の停止をはさむエンジンONをたどった最後のOFF
+      var ga = at(x.start), t = x.start;
+      if (ga && !ga.ongoing && +ga.end <= y.end) t = +ga.end;
+      if (!ga || t > x.start) {
+        eng.forEach(function (g) {
+          if (!g.ongoing && +g.start >= t && +g.start - t < ENG_CHAIN && +g.end <= y.end) t = +g.end;
+        });
+      }
+      if (t < y.end) y.start = t;
+      return y;
+    });
+  }
+  // 統計：表示範囲内で最後にセンターを出発した時刻と、次に帰着した時刻（日付をまたぐときは日付も表示）
+  function centerStat(c, t0, t1, devId) {
+    var iv = centerIv(c, devId), dep = null, ret = null;
     for (var i = 0; i < iv.length; i++) {
       if (!iv[i].ongoing && +iv[i].end >= t0 && +iv[i].end <= t1) { dep = +iv[i].end; ret = iv[i + 1] ? +iv[i + 1].start : null; }
     }
@@ -1083,8 +1118,10 @@ geotab.addin.didcomTemp = function () {
       var now = iv.some(function (x) { return x.ongoing && +x.start <= t1; });
       return ['センター 出発→帰着', '<span class="dt-muted">' + (now ? 'センターに停車中' : '範囲内の出発なし') + '</span>'];
     }
-    var f = function (ms) { return fmtHM(new Date(ms)); };
-    return ['センター 出発→帰着', f(dep) + ' → ' + (ret != null ? f(ret) + ' <small class="dt-muted">' + fmtDur(ret - dep) + '</small>' : '<span class="dt-muted">運行中</span>')];
+    var md = function (ms) { var s = jstYmd(ms); return (+s.slice(5, 7)) + '/' + (+s.slice(8, 10)) + ' '; };
+    var cross = ret != null ? jstYmd(ret) !== jstYmd(dep) : jstYmd(dep) !== jstYmd(t1);
+    var f = function (ms) { return (cross ? '<small class="dt-muted">' + md(ms) + '</small>' : '') + fmtHM(new Date(ms)); };
+    return ['センター 出発→帰着', f(dep) + ' → ' + (ret != null ? f(ret) + ' <small class="dt-muted dt-sub">' + fmtDur(ret - dep) + '</small>' : '<span class="dt-muted">運行中</span>')];
   }
   function centerLabel(c) { return c.estimated ? 'センター（推定）' : 'センター：' + c.name; }
   // デモ用のゾーン：名古屋だけ「名古屋センター」をゾーン登録済み、ほかは推定
@@ -1616,7 +1653,7 @@ geotab.addin.didcomTemp = function () {
       var exMs = dayEv.reduce(function (a, x) { return a + x.e - x.s; }, 0);
       var engOn = engineOnIntervals(v.id), exOn = eng ? dayEv.reduce(function (a, x) { return a + clipMs(engOn, x.s, x.e); }, 0) : null;
       var dep = null, ret = null;
-      if (ctr) ctr.iv.forEach(function (iv) {
+      if (ctr) centerIv(ctr, v.id).forEach(function (iv) {
         if (!iv.ongoing && +iv.end >= d0 && +iv.end < d1 && dep == null) dep = +iv.end;
         if (+iv.start >= d0 && +iv.start < d1 && +iv.start > +data.from) ret = +iv.start;
       });
