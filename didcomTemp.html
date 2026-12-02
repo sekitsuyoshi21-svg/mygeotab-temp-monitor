@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>温度モニター</title>
-  <link rel="stylesheet" href="didcomTemp.css?v=0.16.0">
+  <link rel="stylesheet" href="didcomTemp.css?v=0.17.0">
 </head>
 <body>
 <div id="didcomTemp">
@@ -70,6 +70,7 @@
               <option value="48">直近48時間</option>
               <option value="168">直近7日</option>
               <option value="day">日付を指定</option>
+              <option value="week">週を指定</option>
               <option value="month">月を指定</option>
             </select>
             <span id="dt-past" class="dt-past" hidden>
@@ -83,8 +84,8 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg>画像保存</button>
           <button id="dt-save-pdf" class="dt-btn dt-btn-save dt-btn-pdf" title="表示中のグラフと統計をPDF（A4横）で保存">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>PDF保存</button>
-          <button id="dt-month-report" class="dt-btn dt-btn-save dt-btn-month" title="選択中の月の月次レポート（グラフ・日別一覧・逸脱履歴）をPDFで保存" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7"/><path d="M9 16h7"/><path d="M9 8h3"/></svg>月次レポート</button>
+          <button id="dt-month-report" class="dt-btn dt-btn-save dt-btn-month" title="選択中の期間のレポート（グラフ・一覧・逸脱履歴）をPDFで保存" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7"/><path d="M9 16h7"/><path d="M9 8h3"/></svg><span id="dt-report-label">月次レポート</span></button>
         </span>
       </div>
       <div id="dt-chart" class="dt-chart"></div>
@@ -171,6 +172,6 @@
     </div>
   </div>
 </div>
-<script src="didcomTemp.js?v=0.16.0"></script>
+<script src="didcomTemp.js?v=0.17.0"></script>
 </body>
 </html>
