@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.17.6';
+  var VERSION = '0.17.7';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -338,12 +338,23 @@ geotab.addin.didcomTemp = function () {
     });
     return out.sort(function (x, y) { return x.s - y.s; });
   }
-  // 基準到達後の逸脱：エンジンONの区間ごとに、温度が一度基準の範囲内に入った（冷え切った）後、エンジンOFFまでの間に範囲外へ出た時間。
-  // 立ち上がりの冷却中（まだ範囲に入っていない時間）は含めない。最短継続（設定）未満は除く。古い順
+  // エンジンONの区間を、45分未満の停止をはさんで1回の運行にまとめる（配送先などでの短いエンジン停止で運行が分かれないように）
+  function engineSessions(devId) {
+    var eng = engineOnIntervals(devId); if (!eng) return null;
+    var out = [];
+    eng.slice().sort(function (a, b) { return a.start - b.start; }).forEach(function (g) {
+      var last = out[out.length - 1];
+      if (last && +g.start - +last.end < ON_JOIN) { last.end = Math.max(+last.end, +g.end); last.ongoing = !!g.ongoing; }
+      else out.push({ start: g.start, end: +g.end, ongoing: !!g.ongoing });
+    });
+    return out;
+  }
+  // 基準到達後の逸脱：運行（45分未満のエンジン停止はつなげたエンジンON）ごとに、温度が一度基準の範囲内に入った（冷え切った）後、
+  // エンジンOFFまでの間に範囲外へ出た時間。立ち上がりの冷却中（まだ範囲に入っていない時間）は含めない。最短継続（設定）未満は除く。古い順
   function reachExcursions(devIds) {
     var out = [], minMs = (settings.minExcursionMin || 0) * 60000;
     devIds.forEach(function (devId) {
-      var eng = engineOnIntervals(devId); if (!eng) return;
+      var eng = engineSessions(devId); if (!eng) return;
       var s = data.series[devId] || {};
       data.diagnostics.forEach(function (dg) {
         var arr = s[dg.id] || []; if (!arr.length) return;
