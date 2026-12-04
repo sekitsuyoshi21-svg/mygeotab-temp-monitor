@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>温度モニター</title>
-  <link rel="stylesheet" href="didcomTemp.css?v=0.18.1">
+  <link rel="stylesheet" href="didcomTemp.css?v=0.19.0">
 </head>
 <body>
 <div id="didcomTemp">
@@ -49,6 +49,9 @@
       </div>
     </div>
 
+    <div id="dt-split" class="dt-split" title="左右にドラッグでグラフの幅を変更（ダブルクリックで元に戻す）">
+      <button type="button" id="dt-split-btn" class="dt-split-btn" title="車両一覧をたたんでグラフを広げる">◀</button>
+    </div>
     <div class="dt-card dt-detail">
       <div class="dt-card-head">
         <h2 id="dt-detail-title">温度推移：<label class="dt-pick dt-pick-vehicle" title="グラフに表示する車両">
@@ -172,6 +175,6 @@
     </div>
   </div>
 </div>
-<script src="didcomTemp.js?v=0.18.1"></script>
+<script src="didcomTemp.js?v=0.19.0"></script>
 </body>
 </html>

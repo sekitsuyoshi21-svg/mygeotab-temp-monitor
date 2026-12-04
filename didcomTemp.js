@@ -17,12 +17,12 @@ geotab.addin.didcomTemp = function () {
     constant: { min: 15, max: 25 }
   };
   var DEFAULTS = { groupId: '', profile: 'frozen', min: -25, max: -18, minExcursionMin: 5, staleMinutes: 30, diagnostics: [], doorDiagnostics: [], doorInvert: false,
-    riseRate: 3, riseWindowMin: 60 };   // 急上昇：過去60分の変化が +3℃/時 以上
+    riseRate: 3, riseWindowMin: 60, listW: 0, listCollapsed: false };   // listW：車両一覧の幅（0＝標準）   // 急上昇：過去60分の変化が +3℃/時 以上
   var RISE_COLOR = 'rgba(234,88,12,.35)';
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.18.1';
+  var VERSION = '0.19.0';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -1946,7 +1946,50 @@ geotab.addin.didcomTemp = function () {
     saveSettings(); $('dt-settings').hidden = true; refresh();
   }
 
+  // ---------- 車両一覧とグラフの幅（仕切りのドラッグ・たたむボタン） ----------
+  var LIST_MIN = 260, CHART_MIN = 420;
+  function applySplit() {
+    var m = root.querySelector('.dt-main'), b = $('dt-split-btn');
+    m.classList.toggle('dt-list-collapsed', !!settings.listCollapsed);
+    if (settings.listW) m.style.setProperty('--dt-list-w', settings.listW + 'px'); else m.style.removeProperty('--dt-list-w');
+    b.textContent = settings.listCollapsed ? '▶' : '◀';
+    b.title = settings.listCollapsed ? '車両一覧を表示する（グラフを元の幅に戻す）' : '車両一覧をたたんでグラフを広げる';
+  }
+  function bindSplit() {
+    var sp = $('dt-split'), m = root.querySelector('.dt-main'), drag = null, raf = 0;
+    sp.addEventListener('pointerdown', function (e) {
+      if (e.target.closest('.dt-split-btn')) return;
+      var list = m.querySelector('.dt-list');
+      drag = { x: e.clientX, w: settings.listCollapsed ? 0 : list.getBoundingClientRect().width, max: m.getBoundingClientRect().width - 14 - CHART_MIN };
+      try { sp.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      sp.classList.add('drag'); root.classList.add('dt-dragging'); e.preventDefault();
+    });
+    sp.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var w = Math.min(drag.max, drag.w + e.clientX - drag.x);
+      if (w < LIST_MIN / 2) { settings.listCollapsed = true; }                       // 細くしすぎたら一覧をたたむ
+      else { settings.listCollapsed = false; settings.listW = Math.max(LIST_MIN, Math.round(w)); }
+      applySplit();
+      if (!raf) raf = requestAnimationFrame(function () { raf = 0; if (data) renderDetail(); });   // グラフを新しい幅で描き直す
+    });
+    var end = function () {
+      if (!drag) return; drag = null;
+      sp.classList.remove('drag'); root.classList.remove('dt-dragging');
+      saveSettings(); if (data) renderDetail();
+    };
+    sp.addEventListener('pointerup', end); sp.addEventListener('pointercancel', end);
+    sp.addEventListener('dblclick', function (e) {   // ダブルクリックで標準の幅に戻す
+      if (e.target.closest('.dt-split-btn')) return;
+      settings.listW = 0; settings.listCollapsed = false; applySplit(); saveSettings(); if (data) renderDetail();
+    });
+    $('dt-split-btn').onclick = function () {
+      settings.listCollapsed = !settings.listCollapsed; applySplit(); saveSettings(); if (data) renderDetail();
+    };
+    applySplit();
+  }
+
   function bind() {
+    bindSplit();
     $('dt-refresh').onclick = refresh;
     var ch = $('dt-chart');
     ch.addEventListener('pointerdown', onDown);    // ドラッグ開始（動かさなければタップ/クリックで値表示）

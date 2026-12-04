@@ -57,7 +57,20 @@
 #didcomTemp .dt-kpi.stale.active span, #didcomTemp .dt-kpi.stale.active strong { color: #0f172a; }
 #didcomTemp .dt-kpi.stale.active span { font-weight: 700; }
 
-#didcomTemp .dt-main { display: grid; grid-template-columns: minmax(320px, 2fr) 3fr; gap: 12px; margin-bottom: 12px; }
+#didcomTemp .dt-main { display: grid; grid-template-columns: var(--dt-list-w, minmax(320px, 2fr)) 14px minmax(0, 3fr); gap: 0; margin-bottom: 12px; }
+#didcomTemp .dt-main.dt-list-collapsed { grid-template-columns: 0 14px minmax(0, 1fr); }
+#didcomTemp .dt-main > .dt-card { min-width: 0; }
+#didcomTemp .dt-main > .dt-split { grid-column: 2; }
+#didcomTemp .dt-main > .dt-detail { grid-column: 3; }
+/* 車両一覧とグラフの間の仕切り：ドラッグで幅を変更、ボタンで一覧をたたむ */
+#didcomTemp .dt-split { position: relative; cursor: col-resize; touch-action: none; }
+#didcomTemp .dt-split::before { content: ''; position: absolute; left: 50%; top: 12px; bottom: 12px; width: 4px; margin-left: -2px; border-radius: 2px; background: #e5e7eb; transition: background .15s; }
+#didcomTemp .dt-split:hover::before, #didcomTemp .dt-split.drag::before { background: #0b5cad; }
+#didcomTemp .dt-split-btn { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); z-index: 2; width: 22px; height: 44px; padding: 0;
+  font-size: 11px; line-height: 1; color: #0b5cad; background: #fff; border: 1.5px solid #0b5cad; border-radius: 11px; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+#didcomTemp .dt-split-btn:hover { background: #0b5cad; color: #fff; }
+#didcomTemp .dt-main.dt-list-collapsed .dt-list { display: none; }
+#didcomTemp.dt-dragging, #didcomTemp.dt-dragging * { user-select: none; cursor: col-resize !important; }
 #didcomTemp .dt-card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
 #didcomTemp .dt-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 #didcomTemp .dt-table-wrap { max-height: 380px; overflow: auto; }
@@ -227,7 +240,10 @@
 #didcomTemp .dt-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 900px) {
-  #didcomTemp .dt-main { grid-template-columns: 1fr; }
+  #didcomTemp .dt-main, #didcomTemp .dt-main.dt-list-collapsed { grid-template-columns: 1fr; gap: 12px; }
+  #didcomTemp .dt-split { display: none; }
+  #didcomTemp .dt-main > .dt-detail { grid-column: auto; }
+  #didcomTemp .dt-main.dt-list-collapsed .dt-list { display: block; }
   #didcomTemp .dt-kpis { grid-template-columns: repeat(3, 1fr); }
   #didcomTemp .dt-stats { grid-template-columns: repeat(2, 1fr); }
 }
