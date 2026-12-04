@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>温度モニター</title>
-  <link rel="stylesheet" href="didcomTemp.css?v=0.19.0">
+  <link rel="stylesheet" href="didcomTemp.css?v=0.19.1">
 </head>
 <body>
 <div id="didcomTemp">
@@ -145,6 +145,10 @@
           <label>速度の計算期間 (分) <input type="number" min="10" step="5" id="set-risewin"></label>
         </div>
         <p class="dt-muted">基準温度の範囲内でも、温度がこの速さ以上で上昇していれば「急上昇」として知らせます（冷凍機の故障の早期発見用）。</p>
+        <div class="dt-row">
+          <label>注意帯の幅 (℃、0で表示しない) <input type="number" step="1" min="0" id="set-caution"></label>
+        </div>
+        <p class="dt-muted">グラフの上限のすぐ上（上限〜上限＋この幅）を薄い黄色の「注意」で表示します。冷凍（上限 -18℃）で 8 なら -18〜-10℃。</p>
       </fieldset>
 
       <fieldset>
@@ -175,6 +179,6 @@
     </div>
   </div>
 </div>
-<script src="didcomTemp.js?v=0.19.0"></script>
+<script src="didcomTemp.js?v=0.19.1"></script>
 </body>
 </html>

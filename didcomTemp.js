@@ -17,12 +17,13 @@ geotab.addin.didcomTemp = function () {
     constant: { min: 15, max: 25 }
   };
   var DEFAULTS = { groupId: '', profile: 'frozen', min: -25, max: -18, minExcursionMin: 5, staleMinutes: 30, diagnostics: [], doorDiagnostics: [], doorInvert: false,
-    riseRate: 3, riseWindowMin: 60, listW: 0, listCollapsed: false };   // listW：車両一覧の幅（0＝標準）   // 急上昇：過去60分の変化が +3℃/時 以上
+    riseRate: 3, riseWindowMin: 60, listW: 0, listCollapsed: false, cautionWidth: 8 };   // cautionWidth：上限の上の「注意」帯の幅（℃、冷凍なら -18〜-10℃）
+  var CAUTION_FILL = 'rgba(250,204,21,.22)', CAUTION_SWATCH = 'rgba(250,204,21,.6)';   // listW：車両一覧の幅（0＝標準）   // 急上昇：過去60分の変化が +3℃/時 以上
   var RISE_COLOR = 'rgba(234,88,12,.35)';
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.19.0';
+  var VERSION = '0.19.1';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -604,7 +605,12 @@ geotab.addin.didcomTemp = function () {
       (yBot < H - B ? '<rect x="' + L + '" y="' + yBot.toFixed(1) + '" width="' + PW + '" height="' + (H - B - yBot).toFixed(1) + '"/>' : '');
     svg += '<clipPath id="dt-clip-out">' + (outRects || '<rect x="0" y="0" width="0" height="0"/>') + '</clipPath></defs>';
     svg += '<g clip-path="url(#dt-clip)"><rect x="' + L + '" y="' + y(settings.max) + '" width="' + PW + '" height="' + (y(settings.min) - y(settings.max)) + '" fill="rgba(21,128,61,.08)"/></g>';
-    svg += '<g fill="rgba(220,38,38,.07)">' + outRects + '</g>';   // 範囲外の領域を薄い赤で塗る
+    // 範囲外の領域を薄い赤で塗る。上限のすぐ上（上限〜上限＋注意帯の幅）は「注意」として薄い黄色
+    var cw = +settings.cautionWidth || 0, yC = cw > 0 ? Math.max(T, Math.min(yTop, y(settings.max + cw))) : yTop;
+    var cautionShown = cw > 0 && yTop - yC > 0.5;
+    svg += '<g fill="rgba(220,38,38,.07)">' + (yC > T ? '<rect x="' + L + '" y="' + T + '" width="' + PW + '" height="' + (yC - T).toFixed(1) + '"/>' : '') +
+      (yBot < H - B ? '<rect x="' + L + '" y="' + yBot.toFixed(1) + '" width="' + PW + '" height="' + (H - B - yBot).toFixed(1) + '"/>' : '') + '</g>';
+    if (cautionShown) svg += '<rect x="' + L + '" y="' + yC.toFixed(1) + '" width="' + PW + '" height="' + (yTop - yC).toFixed(1) + '" fill="' + CAUTION_FILL + '"/>';
     // ドア開の区間を背景に帯で表示（表示範囲と重なる部分だけ集計）
     var doors = hasDoor() ? doorIntervals(v.id) : [], doorsVis = [], doorMs = 0;
     doors.forEach(function (iv) {
@@ -748,6 +754,7 @@ geotab.addin.didcomTemp = function () {
     var cAddr = center ? addressFor({ lat: center.lat, lon: center.lon }, true) : null;
     $('dt-legend').innerHTML = lines.map(function (ln) { return '<span><i style="background:' + ln.c + '"></i>' + esc(sensorLabel(ln.d.name)) + '</span>'; }).join('') +
       '<span><i class="dt-th-swatch"></i>しきい値</span>' +
+      (cautionShown ? '<span title="上限を少し超えた範囲（設定の「注意帯の幅」で変更）"><i class="dt-out-swatch" style="background:' + CAUTION_SWATCH + ';height:8px"></i>注意（' + settings.max + '〜' + (settings.max + cw) + '℃）</span>' : '') +
       (outShown ? '<span><i class="dt-out-swatch" style="background:#dc2626"></i>範囲外（危険）</span>' : '') +
       (offOutShown ? '<span title="エンジンを切っている間は冷凍機が止まるため、温度の上昇は異常ではありません"><i class="dt-out-swatch" style="background:' + OFF_OUT_COLOR + '"></i>範囲外（エンジンOFF中）</span>' : '') +
       (hasDoor() ? (doorData(v.id) ? '<span><i class="dt-door-swatch" style="background:' + DOOR_COLOR + '"></i>ドア開</span>'
@@ -1922,7 +1929,7 @@ geotab.addin.didcomTemp = function () {
   function openSettings() {
     $('set-profile').value = settings.profile; $('set-min').value = settings.min; $('set-max').value = settings.max;
     $('set-minex').value = settings.minExcursionMin; $('set-stale').value = settings.staleMinutes;
-    $('set-rise').value = settings.riseRate; $('set-risewin').value = settings.riseWindowMin;
+    $('set-rise').value = settings.riseRate; $('set-risewin').value = settings.riseWindowMin; $('set-caution').value = settings.cautionWidth;
     $('set-door-invert').checked = !!settings.doorInvert;
     tempPicker.draft = (settings.diagnostics.length ? settings.diagnostics : (data ? data.diagnostics : [])).slice();
     doorPicker.draft = ((settings.doorDiagnostics || []).length ? settings.doorDiagnostics : (demo && data ? data.doorDiags : [])).slice();
@@ -1936,6 +1943,7 @@ geotab.addin.didcomTemp = function () {
     settings.staleMinutes = Math.max(1, parseInt($('set-stale').value, 10) || 30);
     settings.riseRate = Math.max(0, parseFloat($('set-rise').value) || 0);
     settings.riseWindowMin = Math.max(10, parseInt($('set-risewin').value, 10) || 60);
+    var cwv = parseFloat($('set-caution').value); settings.cautionWidth = isNaN(cwv) ? 8 : Math.max(0, cwv);
     if (!(settings.min < settings.max)) { alert('下限は上限より小さい値にしてください。'); return; }
     settings.doorInvert = $('set-door-invert').checked;
     if (!demo) {
