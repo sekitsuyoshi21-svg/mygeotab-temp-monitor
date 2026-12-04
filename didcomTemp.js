@@ -22,7 +22,7 @@ geotab.addin.didcomTemp = function () {
   var DOOR_COLOR = 'rgba(234,179,8,.28)', DOOR_LOOKBACK_MS = 15 * 60000; // 逸脱開始の15分前までのドア開を関連ありとみなす
   var COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
   var AUTO_MS = 5 * 60 * 1000;
-  var VERSION = '0.17.7';
+  var VERSION = '0.18.0';
 
   var api = null, demo = false, storageKey = 'didcomTemp:demo';
   var settings = Object.assign({}, DEFAULTS);
@@ -450,8 +450,10 @@ geotab.addin.didcomTemp = function () {
     var vis = data.vehicles.filter(inGroup);   // 選んだグループの車両だけで集計・表示
     var events = [];
     vis.forEach(function (v) {
-      var doors = doorIntervals(v.id);
-      excursions(v.id).forEach(function (e) {
+      var doors = doorIntervals(v.id), exs = excursions(v.id);
+      // センターでエンジンOFFの間（帰着〜次の出発）は業務外として逸脱から差し引く。判定に位置記録が要るので、逸脱がある車両だけ読み込む
+      if (exs.length) { ensureLogs(v.id); exs = clipNonWorking(exs, v.id); }
+      exs.forEach(function (e) {
         var eEnd = e.end || e.lastT;
         e.door = doors.some(function (iv) { return iv.start < eEnd && iv.end > e.start - DOOR_LOOKBACK_MS; });
         events.push(e);
@@ -532,8 +534,10 @@ geotab.addin.didcomTemp = function () {
     $('dt-ev-sum').innerHTML = '';
     $('dt-events').innerHTML = events.map(function (e) {
       var es = evEngine(e);
-      return '<tr' + (es.k === 'off' ? ' class="dt-ev-off"' : '') + '><td>' + esc(names[e.devId]) + '</td><td>' + esc(sensorLabel(e.diag.name)) + '</td><td>' + fmtT(e.start) + '</td>' +
-        '<td>' + (e.end ? fmtT(e.end) : '<span class="dt-ongoing">継続中</span>') + '</td><td>' + fmtDur(e.duration) + '</td><td>' + fmtV(e.peak) + '</td>' +
+      return '<tr' + (es.k === 'off' ? ' class="dt-ev-off"' : '') + '><td>' + esc(names[e.devId]) + '</td><td>' + esc(sensorLabel(e.diag.name)) + '</td><td>' + fmtT(e.start) +
+        (e.cutStart ? ' <small class="dt-muted" title="センターでエンジンOFFの間（業務外）は除いています">（出発時）</small>' : '') + '</td>' +
+        '<td>' + (e.end ? fmtT(e.end) + (e.cutEnd ? ' <small class="dt-muted" title="センターに帰着してエンジンOFFの後（業務外）は除いています">（センター着）</small>' : '')
+          : '<span class="dt-ongoing">継続中</span>') + '</td><td>' + fmtDur(e.duration) + '</td><td>' + fmtV(e.peak) + '</td>' +
         '<td><span class="dt-eng-tag ' + es.k + '">' + es.t + '</span></td><td>' + doorCell(e) + '</td></tr>';
     }).join('') || '<tr><td colspan="8" class="dt-muted">期間内の逸脱はありません</td></tr>';
   }
@@ -954,7 +958,7 @@ geotab.addin.didcomTemp = function () {
       .then(function () {
         logsLoading[devId] = false;
         if (d !== data) return;
-        if (selectedId === devId) renderDetail();   // センターの段を描くため
+        render();   // センターの段・業務外（センターでエンジンOFF）の判定を反映
         if (lastHoverEv) onHover(lastHoverEv);
       });
   }
@@ -1026,7 +1030,7 @@ geotab.addin.didcomTemp = function () {
           box: [Math.min.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, xs), Math.max.apply(null, ys)] };
       });
     }, function () { zones = []; }).then(function () {
-      zonesLoading = false; if (data) { data.center = {}; if (selectedId) renderDetail(); }
+      zonesLoading = false; if (data) { data.center = {}; render(); }
     });
   }
   function inPoly(z, lon, lat) {
@@ -1128,6 +1132,45 @@ geotab.addin.didcomTemp = function () {
       if (t < y.end) y.start = t;
       return y;
     });
+  }
+  // 業務外の時間：センターに帰着して（戻ってからの最後の）エンジンOFF〜次にエンジンをかけて出発するまで。
+  // エンジンの記録が無い車両・センターが分からない車両は判定しない（空）
+  function nonWorking(devId) {
+    var c = centerFor(devId); if (!c || !engineIntervals(devId)) return [];
+    var a = data.logs[devId], first = a && a.length ? a[0].t : null;
+    return centerIv(c, devId).map(function (x) {
+      // 位置記録の最初からセンターにいた場合は、それより前もセンターで停めていたとみなす
+      return { s: first != null && x.start <= first ? -Infinity : x.start, e: x.ongoing ? Infinity : x.end };
+    });
+  }
+  // 逸脱から業務外の時間を差し引く。残った部分ごとに1件（最高/最低は残った部分で計算し直す）
+  function clipNonWorking(evs, devId) {
+    var nw = nonWorking(devId); if (!nw.length) return evs;
+    var minMs = (settings.minExcursionMin || 0) * 60000, mid = (settings.min + settings.max) / 2, out = [];
+    evs.forEach(function (e) {
+      var a = +e.start, b = +(e.end || e.lastT), parts = [[a, b]];
+      nw.forEach(function (w) {
+        var next = [];
+        parts.forEach(function (p) {
+          if (w.e <= p[0] || w.s >= p[1]) { next.push(p); return; }
+          if (w.s > p[0]) next.push([p[0], w.s]);
+          if (w.e < p[1]) next.push([w.e, p[1]]);
+        });
+        parts = next;
+      });
+      if (parts.length === 1 && parts[0][0] === a && parts[0][1] === b) { out.push(e); return; }   // 業務外と重ならない
+      var arr = (data.series[devId] || {})[e.diag.id] || [];
+      parts.forEach(function (p) {
+        var s = p[0], t = p[1], tail = !e.end && t === b;
+        if (!(t - s >= Math.max(minMs, 60000) || (tail && t > s))) return;
+        var peak = null;
+        arr.forEach(function (q) { if (+q.t >= s && +q.t <= t && (peak == null || Math.abs(q.v - mid) > Math.abs(peak - mid))) peak = q.v; });
+        if (peak == null) peak = valAt(arr, s);
+        out.push(Object.assign({}, e, { start: new Date(s), end: t === b ? e.end : new Date(t), lastT: tail ? e.lastT : new Date(t),
+          duration: t - s, peak: peak == null ? e.peak : peak, cutStart: s > a, cutEnd: t < b }));
+      });
+    });
+    return out;
   }
   // 統計：表示範囲内で最後にセンターを出発した時刻と、次に帰着した時刻（日付をまたぐときは日付も表示）
   function centerStat(c, t0, t1, devId) {
