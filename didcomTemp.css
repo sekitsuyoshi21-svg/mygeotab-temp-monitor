@@ -186,6 +186,18 @@
 #didcomTemp .dt-seg button { white-space: nowrap; font: inherit; font-size: 13px; font-weight: 700; padding: 5px 12px; border: 0; background: #fff; color: #0b5cad; cursor: pointer; }
 #didcomTemp .dt-seg button + button { border-left: 1.5px solid #0b5cad; }
 #didcomTemp .dt-seg button.on { background: #0b5cad; color: #fff; }
+/* タブにカーソルを合わせると「分かること」を吹き出しで表示（枠で切れないよう overflow は visible） */
+#didcomTemp .dt-seg { overflow: visible; }
+#didcomTemp .dt-seg button { position: relative; }
+#didcomTemp .dt-seg button:first-child { border-radius: 4px 0 0 4px; }
+#didcomTemp .dt-seg button:last-child { border-radius: 0 4px 4px 0; }
+#didcomTemp .dt-seg button[data-tip]:hover::after, #didcomTemp .dt-seg button[data-tip]:focus-visible::after {
+  content: attr(data-tip); position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%); z-index: 30;
+  width: max-content; max-width: 300px; white-space: normal; padding: 8px 11px; border-radius: 6px;
+  background: #1f2937; color: #fff; font-size: 12px; font-weight: 400; line-height: 1.55; text-align: left; box-shadow: 0 4px 12px rgba(0,0,0,.25); pointer-events: none; }
+#didcomTemp .dt-seg button[data-tip]:hover::before, #didcomTemp .dt-seg button[data-tip]:focus-visible::before {
+  content: ''; position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%); z-index: 31;
+  border: 6px solid transparent; border-top: 0; border-bottom-color: #1f2937; pointer-events: none; }
 #didcomTemp .dt-ev-sum { margin-left: 12px; margin-right: auto; font-size: 13px; color: #374151; }
 #didcomTemp .dt-ev-sum .ng, #didcomTemp .dt-on-dur { color: #b91c1c; }
 #didcomTemp .dt-eng-tag { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 10px; white-space: nowrap; }
